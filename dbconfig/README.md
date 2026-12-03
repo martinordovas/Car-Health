@@ -71,9 +71,12 @@ DB_USERNAME=carhealth
 DB_PASSWORD=...
 ```
 
-El volumen sobrevive a `docker compose down`; solo se elimina con `docker compose down -v`. Para hacer copias de seguridad:
+El volumen sobrevive a `docker compose down`; solo se elimina con `docker compose down -v`. En producción, el volumen debe vivir sobre un sistema de archivos cifrado con LUKS y las copias se gestionan con los scripts del proyecto (cifradas, validadas y con retención):
 
 ```bash
-docker compose exec -T postgres pg_dump -U carhealth carhealth \
-  > carhealth-$(date +%F).sql
+./scripts/init-backup-role.sh   # una sola vez
+./scripts/backup.sh
+./scripts/restore.sh --latest --verify
 ```
+
+La guía completa está en [`docs/backups.md`](../docs/backups.md). No uses `pg_dump > archivo.sql` en claro: deja la base de datos sin cifrar en el disco.

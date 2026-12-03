@@ -597,7 +597,7 @@ Servicios:
 | `caddy` | Entrada HTTP/HTTPS, proxy y certificados | `80`, `443` |
 | `frontend` | Nginx con el build de Angular | interno `80` |
 | `backend` | API Spring Boot | interno `8080` |
-| `postgres` | PostgreSQL 17 con volumen persistente | interno `5432` |
+| `postgres` | PostgreSQL 17 con volumen persistente (cifrado con LUKS en producción) | interno `5432` |
 | `mailpit` | Bandeja de correo de pruebas, solo con el perfil `mail` | `1025`, `8025` |
 
 El perfil `mail` no se levanta con `docker compose up -d`; solo se inicia cuando lo pides expresamente. En producción no lo necesitas.
@@ -623,12 +623,27 @@ Los volúmenes `postgres_data`, `caddy_data` y `caddy_config` se conservan.
 
 ### 4. Copias de seguridad
 
+En producción, los datos viven en un volumen sobre un sistema de archivos cifrado
+con LUKS y las copias se cifran con GPG (AES-256):
+
 ```bash
-docker compose exec -T postgres pg_dump -U carhealth carhealth \
-  > carhealth-$(date +%F).sql
+# Una sola vez: rol de solo lectura para pg_dump.
+./scripts/init-backup-role.sh
+
+# Copia manual cifrada, validada y con retención.
+./scripts/backup.sh
+
+# Verificación: restaura en una base temporal y la elimina.
+./scripts/restore.sh --latest --verify
+
+# Automatización: copia diaria y verificación semanal con systemd.
+sudo ./scripts/install-backup-timers.sh
 ```
 
-Guarda también el volumen de Caddy si quieres conservar los certificados, aunque Caddy puede volver a emitirlos.
+Objetivos: **RPO 24 h** y **RTO ~1 h**, con retención de 14 días y conservación
+de las 7 copias más recientes. La guía completa —LUKS, custodia de la clave,
+restauración real, permisos y solución de problemas— está en
+[docs/backups.md](docs/backups.md).
 
 ### Desarrollo con PostgreSQL (opcional)
 
@@ -676,9 +691,18 @@ DB_PASSWORD=carhealth \
 ├── dbconfig/
 │   ├── h2/                  # Datos H2 locales (ignorados por Git)
 │   └── README.md            # Operación de la base de datos
-├── docs/screenshots/
+├── docs/
+│   ├── backups.md           # Cifrado en reposo, copias, RPO/RTO y restauración
+│   └── screenshots/
+├── deploy/
+│   └── systemd/             # Timers de copia diaria y verificación semanal
 ├── scripts/
+│   ├── backup.sh            # Copia cifrada, validación y retención
+│   ├── restore.sh           # Verificación y restauración real
+│   ├── init-backup-role.sh  # Rol PostgreSQL de solo lectura
+│   ├── install-backup-timers.sh
 │   └── mailpit.sh           # Arranca Mailpit local sin Docker
+├── secrets/                 # Clave de cifrado local (ignorada por Git)
 ├── docker-compose.yml
 ├── Caddyfile
 ├── .env.example
@@ -696,6 +720,8 @@ DB_PASSWORD=carhealth \
 - **Validación**: los DTO usan Jakarta Validation y los errores se normalizan a `ProblemDetail`.
 - **H2**: la consola está pensada solo para desarrollo y se desactiva con `H2_CONSOLE=false` en Docker.
 - **Swagger**: se puede desactivar en producción con `SPRINGDOC_ENABLED=false`; si lo dejas activo, recuerda que las rutas de documentación son públicas.
+- **Cifrado en reposo**: el volumen de PostgreSQL debe vivir sobre LUKS. Las copias se cifran con GPG AES-256, se validan con `pg_restore` y se verifican restaurándolas en una base temporal. Ver [docs/backups.md](docs/backups.md).
+- **Copias de seguridad**: diarias a las 03:30, retención de 14 días, RPO 24 h y RTO ~1 h. `pg_dump` usa un rol de solo lectura sin contraseña; los archivos y la clave quedan con permisos `600`.
 - **Secretos**: `.env` está ignorado por Git. No subas nunca la contraseña de PostgreSQL ni el secreto JWT.
 - **HTTPS**: Caddy obtiene y renueva los certificados automáticamente si `SITE_ADDRESS` es un dominio real con DNS apuntando al servidor. La geolocalización del navegador exige HTTPS (o `localhost`).
 - **Geocodificación**: la búsqueda de lugares se envía a `photon.komoot.io`, que usa datos de OpenStreetMap. No se envía el token JWT ni datos del vehículo; solo el texto buscado y, si usas «Usar mi ubicación», las coordenadas. Photon no permite forzar el idioma de los nombres propios (`lang=es` no está soportado): los nombres se muestran tal y como están en OpenStreetMap y la interfaz traduce las categorías al español. Si prefieres no depender de un servicio externo, se puede cambiar el proveedor en `place-search.service.ts`.

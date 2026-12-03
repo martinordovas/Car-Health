@@ -10,7 +10,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
       TZ: Europe/Madrid
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # En producción, POSTGRES_DATA_DIR apunta a un sistema de archivos cifrado
+      # con LUKS (ver docs/backups.md). Sin la variable se usa el volumen Docker.
+      - ${POSTGRES_DATA_DIR:-postgres_data}:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-carhealth} -d ${POSTGRES_DB:-carhealth}"]
       interval: 10s
