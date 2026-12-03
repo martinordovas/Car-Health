@@ -15,9 +15,27 @@ spring:
 app:
   jwt:
     secret: carhealth-test-secret-with-enough-length-for-hmac-sha-2026
+    access-expiration-minutes: 15
+    refresh-expiration-days: 30
+  auth:
+    cookie-secure: false
+    rate-limit:
+      max-attempts: 5
+      max-attempts-per-ip: 30
+      window-minutes: 15
+      block-minutes: 15
+      max-block-hours: 24
   demo-data: false
+  mail:
+    enabled: false
   cors:
     allowed-origins: http://localhost:4200
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 
 logging:
   level:

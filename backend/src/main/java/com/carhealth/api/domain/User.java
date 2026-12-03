@@ -44,6 +44,9 @@ public class User {
     @Column(name = "email_verification_attempts", nullable = false)
     private int emailVerificationAttempts;
 
+    @Column(name = "token_version", nullable = false)
+    private int tokenVersion;
+
     protected User() {
     }
 
@@ -123,5 +126,13 @@ public class User {
 
     public void setEmailVerificationAttempts(int emailVerificationAttempts) {
         this.emailVerificationAttempts = emailVerificationAttempts;
+    }
+
+    public int getTokenVersion() {
+        return tokenVersion;
+    }
+
+    public void incrementTokenVersion() {
+        this.tokenVersion++;
     }
 }

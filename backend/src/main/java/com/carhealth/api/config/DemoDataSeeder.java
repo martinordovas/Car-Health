@@ -18,6 +18,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,7 +50,13 @@ public class DemoDataSeeder implements ApplicationRunner {
                           PasswordEncoder passwordEncoder,
                           VehicleService vehicleService,
                           FuelLogService fuelLogService,
-                          ServiceRecordService serviceRecordService) {
+                          ServiceRecordService serviceRecordService,
+                          Environment environment) {
+        if (!environment.acceptsProfiles(Profiles.of("dev", "test"))) {
+            throw new IllegalStateException(
+                    "DEMO_DATA=true solo está permitido en los perfiles dev o test. "
+                            + "Desactívalo antes de desplegar en producción.");
+        }
         this.userRepository = userRepository;
         this.ruleRepository = ruleRepository;
         this.passwordEncoder = passwordEncoder;

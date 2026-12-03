@@ -2,16 +2,12 @@ package com.carhealth.api;
 
 import com.carhealth.api.domain.User;
 import com.carhealth.api.repository.UserRepository;
-import com.carhealth.api.service.VerificationEmailSender;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -22,10 +18,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -39,14 +32,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Import(ApiFlowIntegrationTest.MailTestConfig.class)
+@Import(RecordingMailConfig.class)
 class ApiFlowIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @Autowired
-    private RecordingVerificationEmailSender emailSender;
+    private RecordingMailConfig.RecordingVerificationEmailSender emailSender;
 
     @Autowired
     private UserRepository userRepository;
@@ -440,36 +433,5 @@ class ApiFlowIntegrationTest {
                 .andExpect(jsonPath("$.user.email").value(email))
                 .andReturn();
         return JsonPath.read(verifyResult.getResponse().getContentAsString(), "$.token");
-    }
-
-    @TestConfiguration
-    static class MailTestConfig {
-
-        @Bean
-        @Primary
-        RecordingVerificationEmailSender recordingVerificationEmailSender() {
-            return new RecordingVerificationEmailSender();
-        }
-    }
-
-    static class RecordingVerificationEmailSender implements VerificationEmailSender {
-
-        private final Map<String, String> codes = new ConcurrentHashMap<>();
-
-        @Override
-        public void sendVerificationCode(
-                String email,
-                String displayName,
-                String code,
-                Instant expiresAt,
-                Locale locale) {
-            codes.put(email.toLowerCase(Locale.ROOT), code);
-        }
-
-        String codeFor(String email) {
-            String code = codes.get(email.toLowerCase(Locale.ROOT));
-            assertThat(code).as("verification code for " + email).isNotNull();
-            return code;
-        }
     }
 }
