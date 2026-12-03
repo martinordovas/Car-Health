@@ -1,5 +1,8 @@
 # carhealth.
 
+[![CI main](https://github.com/martinordovas/Car-Health/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/martinordovas/Car-Health/actions/workflows/ci.yml)
+[![CI develop](https://github.com/martinordovas/Car-Health/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/martinordovas/Car-Health/actions/workflows/ci.yml)
+
 **Tu coche, en orden.**
 
 Aplicación web _mobile-first_ y _offline-first_ para llevar el control real de un coche: repostajes, consumo, coste por kilómetro, mantenimiento, recambios, ahorro por gasolinera y libro de mantenimiento en PDF.
@@ -19,6 +22,7 @@ No es una hoja de cálculo con otro nombre: calcula lo que de verdad gasta el co
 - [Cuenta de demostración](#cuenta-de-demostración)
 - [Funcionamiento offline](#funcionamiento-offline)
 - [Tests](#tests)
+- [Integración continua](#integración-continua)
 - [API REST](#api-rest)
 - [Lógica de negocio](#lógica-de-negocio)
 - [Capturas](#capturas)
@@ -358,6 +362,22 @@ npm run build
 ```
 
 El resultado queda en `frontend/dist/frontend/browser`, que es exactamente lo que copia la imagen de Nginx.
+
+---
+
+## Integración continua
+
+El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) se lanza en cada **push a `main` y `develop`** (incluidos los merges) y en cada **pull request** dirigido a esas ramas. Los tests corren en paralelo:
+
+| Job | Comprobaciones |
+| --- | --- |
+| `Backend tests (JUnit)` | `./mvnw verify` con JDK 21: JUnit 5 + MockMvc sobre H2 en memoria y empaquetado del JAR. |
+| `Frontend tests (Vitest)` | `npm test` con Vitest y `npm run build` con la configuración de producción. |
+| `CI OK` | Resume ambos jobs: solo pasa si los dos han terminado en verde. |
+
+Así, un pull request se valida antes del merge y, una vez integrado, `main` o `develop` vuelven a ejecutar toda la suite sobre el commit resultante. Para impedir merges con tests en rojo, activa la protección de rama y marca `CI OK` como *required status check*.
+
+El despliegue al VPS no se automatiza todavía: necesita las credenciales del servidor configuradas como *secrets* del repositorio. Cuando existan, basta con añadir un job de despliegue que dependa de `CI OK` y se ejecute solo en `main`.
 
 ---
 
