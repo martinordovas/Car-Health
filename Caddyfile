@@ -2,25 +2,46 @@
 	encode zstd gzip
 
 	handle /api/* {
-		reverse_proxy backend:8080
+		header {
+			# Las respuestas de la API son JSON: no necesitan cargar recursos.
+			Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+		}
+		reverse_proxy backend:8080 {
+			# No confiar en un X-Forwarded-For enviado por el cliente: el
+			# rate limiting usa esta cabecera para identificar la IP real.
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 
 	handle /swagger-ui* {
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+		}
 		reverse_proxy backend:8080
 	}
 
 	handle /v3/api-docs* {
+		header {
+			Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+		}
 		reverse_proxy backend:8080
 	}
 
 	handle {
+		# CSP estricta para la SPA. Los scripts solo se cargan desde el propio
+		# origen; los estilos admiten inline porque Angular inyecta estilos en
+		# tiempo de ejecución.
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://photon.komoot.io; manifest-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		}
 		reverse_proxy frontend:80
 	}
 
 	header {
 		-Server
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
-		X-Frame-Options "SAMEORIGIN"
+		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "geolocation=(self), camera=(self), microphone=()"
 	}

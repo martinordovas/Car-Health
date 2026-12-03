@@ -1,0 +1,18 @@
+spring:
+  h2:
+    console:
+      enabled: false
+
+app:
+  # Si DEMO_DATA=true en producción, DemoDataSeeder aborta el arranque.
+  demo-data: ${DEMO_DATA:false}
+  auth:
+    cookie-secure: true
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+
+springdoc:
+  api-docs:
+    enabled: ${SPRINGDOC_ENABLED:false}
+  swagger-ui:
+    enabled: ${SPRINGDOC_ENABLED:false}

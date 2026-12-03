@@ -1,5 +1,6 @@
 package com.carhealth.api.security;
 
+import com.carhealth.api.domain.User;
 import com.carhealth.api.repository.UserRepository;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
@@ -36,19 +37,27 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (header != null && header.startsWith("Bearer ") && SecurityContextHolder.getContext().getAuthentication() == null) {
             String token = header.substring(7).trim();
             try {
-                Long userId = jwtService.parseUserId(token);
-                userRepository.findById(userId).ifPresent(user -> {
-                    AuthUser principal = new AuthUser(user.getId(), user.getEmail(), user.getDisplayName());
-                    var authentication = new UsernamePasswordAuthenticationToken(
-                            principal, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
-                    authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
-                });
+                JwtService.ParsedAccessToken parsed = jwtService.parseAccessToken(token);
+                userRepository.findById(parsed.userId())
+                        .filter(user -> isTokenCurrent(user, parsed))
+                        .ifPresent(user -> authenticate(request, user));
             } catch (JwtException | IllegalArgumentException ex) {
                 SecurityContextHolder.clearContext();
             }
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private boolean isTokenCurrent(User user, JwtService.ParsedAccessToken parsed) {
+        return user.isEmailVerified() && user.getTokenVersion() == parsed.tokenVersion();
+    }
+
+    private void authenticate(HttpServletRequest request, User user) {
+        AuthUser principal = new AuthUser(user.getId(), user.getEmail(), user.getDisplayName());
+        var authentication = new UsernamePasswordAuthenticationToken(
+                principal, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+        SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 }

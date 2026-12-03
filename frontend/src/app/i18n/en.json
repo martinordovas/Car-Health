@@ -694,7 +694,7 @@
     "toastCreated": "{vehicle} is now in your garage.",
     "toastDeleted": "Vehicle deleted.",
     "toastProfile": "Profile updated.",
-    "toastPassword": "Password updated.",
+    "toastPassword": "Password updated. Please sign in again.",
     "toastDiscarded": "Change discarded.",
     "errorNameEmpty": "The name cannot be empty.",
     "errorPasswords": "The new passwords do not match.",

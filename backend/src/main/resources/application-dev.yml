@@ -1,0 +1,21 @@
+spring:
+  h2:
+    console:
+      enabled: ${H2_CONSOLE:true}
+
+app:
+  demo-data: ${DEMO_DATA:true}
+  auth:
+    cookie-secure: ${COOKIE_SECURE:false}
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+
+springdoc:
+  api-docs:
+    enabled: ${SPRINGDOC_ENABLED:true}
+  swagger-ui:
+    enabled: ${SPRINGDOC_ENABLED:true}
+
+logging:
+  level:
+    com.carhealth.api: debug

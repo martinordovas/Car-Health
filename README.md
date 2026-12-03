@@ -95,7 +95,7 @@ No es una hoja de cálculo con otro nombre: calcula lo que de verdad gasta el co
 | Capa | Tecnología |
 | --- | --- |
 | Backend | Java 21, Spring Boot 4.1.2, Spring MVC, Spring Data JPA, Spring Security |
-| Autenticación | JWT HS256, BCrypt, API _stateless_ |
+| Autenticación | Access JWT corto + refresh token rotatorio, BCrypt |
 | Correo | Spring Mail + SMTP; Mailpit opcional en local y código en el log |
 | Base de datos | PostgreSQL 17 en Docker; H2 en modo PostgreSQL para desarrollo local |
 | Migraciones | Flyway (`V1__init_schema.sql`, `V2__vehicle_photo.sql`) |
@@ -139,7 +139,7 @@ No es una hoja de cálculo con otro nombre: calcula lo que de verdad gasta el co
 └──────────────────────────────┘
 ```
 
-El backend es una API sin estado: no guarda sesión en servidor. Cada petición protegida lleva `Authorization: Bearer <token>`, de modo que la misma API puede consumirse desde la web Angular, una futura app Kotlin o cualquier otro cliente.
+El backend expone recursos sin estado: cada petición protegida lleva `Authorization: Bearer <access-token>`, de modo que la misma API puede consumirse desde la web Angular, una futura app Kotlin o cualquier otro cliente. El access token dura 15 minutos; la sesión se renueva con un refresh token rotatorio guardado en una cookie `HttpOnly`, lo que permite revocar sesiones sin consultar la base de datos en cada petición.
 
 ---
 
@@ -156,8 +156,10 @@ El backend es una API sin estado: no guarda sesión en servidor. Cada petición 
 
 ```bash
 cd backend
-./mvnw spring-boot:run
+SPRING_PROFILES_ACTIVE=dev ./mvnw spring-boot:run
 ```
+
+El perfil `dev` activa la consola H2, los datos de demostración, Swagger y permite que el código de verificación se escriba en el log si no hay SMTP. Sin `JWT_SECRET` genera un secreto efímero que cambia al reiniciar. Los perfiles `prod` (por defecto en Docker) y el arranque sin perfil no activan nada de eso y fallan si falta un secreto o el correo.
 
 La primera ejecución crea `dbconfig/h2/carhealth.mv.db`, aplica Flyway y siembra los datos de demostración.
 
@@ -205,7 +207,7 @@ rm -f ../dbconfig/h2/carhealth.*.db
 También puedes arrancar sin datos de demo:
 
 ```bash
-DEMO_DATA=false ./mvnw spring-boot:run
+SPRING_PROFILES_ACTIVE=dev DEMO_DATA=false ./mvnw spring-boot:run
 ```
 
 ### Correo de verificación en local con Mailpit
@@ -227,7 +229,7 @@ Si lo arrancas desde una terminal:
 
 ```bash
 cd backend
-MAIL_ENABLED=true MAIL_HOST=127.0.0.1 MAIL_PORT=1025 ./mvnw spring-boot:run
+SPRING_PROFILES_ACTIVE=dev MAIL_ENABLED=true MAIL_HOST=127.0.0.1 MAIL_PORT=1025 ./mvnw spring-boot:run
 ```
 
 También puedes arrancar Mailpit con Docker:
@@ -247,23 +249,33 @@ docker compose --profile mail up -d mailpit
 
 En ese caso, si el backend también corre dentro de Compose, usa `MAIL_HOST=mailpit`; si corre en tu máquina, usa `MAIL_HOST=127.0.0.1`.
 
+En el perfil `dev`, si `MAIL_ENABLED=false` el código de 6 dígitos se escribe en el log del backend. Fuera de `dev`/`test` eso no está permitido: el backend falla al arrancar para no filtrar códigos en los registros de producción.
+
 Para enviar correos reales, cambia a un proveedor SMTP y verifica el dominio remitente. Lo tienes explicado en [Despliegue con Docker](#despliegue-con-docker).
 
 ### Variables de entorno útiles en local
 
 | Variable | Por defecto | Uso |
 | --- | --- | --- |
+| `SPRING_PROFILES_ACTIVE` | `dev` en local; `prod` en Docker | Activa los valores seguros de desarrollo o producción |
 | `PORT` | `8080` | Puerto del backend |
 | `DB_URL` | H2 en `../dbconfig/h2/carhealth` (desde `backend/`) | URL JDBC; en Docker apunta a PostgreSQL |
 | `DB_USERNAME` | `sa` | Usuario de base de datos |
 | `DB_PASSWORD` | vacío | Contraseña de base de datos |
-| `JWT_SECRET` | secreto de desarrollo | Firma de los JWT; cámbialo fuera de local |
-| `JWT_EXPIRATION_DAYS` | `30` | Duración del token en días |
-| `DEMO_DATA` | `true` | Crea la cuenta demo al arrancar |
+| `JWT_SECRET` | vacío en dev (efímero); obligatorio en prod | Firma de los access tokens; mínimo 32 bytes |
+| `JWT_ACCESS_EXPIRATION_MINUTES` | `15` | Duración del access token |
+| `JWT_REFRESH_EXPIRATION_DAYS` | `30` | Duración del refresh token rotatorio |
+| `COOKIE_SECURE` | `false` en dev; `true` en prod | La cookie de refresco solo se envía por HTTPS |
+| `LOGIN_MAX_ATTEMPTS` | `5` | Fallos permitidos por IP + cuenta antes del bloqueo |
+| `LOGIN_MAX_ATTEMPTS_PER_IP` | `30` | Fallos permitidos por IP antes del bloqueo |
+| `LOGIN_WINDOW_MINUTES` | `15` | Ventana de conteo de fallos |
+| `LOGIN_BLOCK_MINUTES` | `15` | Bloqueo inicial; se duplica con nuevos fallos |
+| `LOGIN_MAX_BLOCK_HOURS` | `24` | Tope del backoff exponencial |
+| `DEMO_DATA` | `true` en dev; `false` en prod | Crea la cuenta demo; en prod aborta el arranque |
 | `CORS_ORIGINS` | `http://localhost:4200` | Orígenes permitidos, separados por comas |
-| `SPRINGDOC_ENABLED` | `true` | Activa Swagger y OpenAPI |
-| `H2_CONSOLE` | `true` | Activa la consola H2 |
-| `MAIL_ENABLED` | `false` | Si es `false`, el código de verificación se escribe en el log del backend |
+| `SPRINGDOC_ENABLED` | `true` en dev; `false` en prod | Activa Swagger y OpenAPI |
+| `H2_CONSOLE` | `true` en dev; `false` en prod | Activa la consola H2 |
+| `MAIL_ENABLED` | `false` en dev; obligatorio `true` en prod | En dev sin SMTP el código se escribe en el log; en prod no se permite |
 | `MAIL_HOST` | `localhost` | Servidor SMTP |
 | `MAIL_PORT` | `1025` | Puerto SMTP |
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | vacío | Credenciales SMTP |
@@ -336,7 +348,10 @@ cd backend
 
 El test de integración `ApiFlowIntegrationTest` levanta la aplicación con H2 en memoria y cubre, entre otras cosas:
 
-- registro, verificación por correo, login con JWT y rechazo de credenciales incorrectas;
+- registro, verificación por correo, login con access token y rechazo de credenciales incorrectas;
+- rotación y revocación de refresh tokens, reutilización de tokens y cierre de todas las sesiones;
+- rate limiting por IP + cuenta, tiempos de respuesta homogéneos y auditoría de eventos;
+- caducidad de access tokens y arranque seguro en el perfil `prod`;
 - códigos de verificación caducados, intentos incorrectos y reenvío con cooldown;
 - creación de vehículo y generación automática de su plan preventivo;
 - alta de repostajes, consumo full-to-full y resumen de ahorro;
@@ -383,7 +398,7 @@ El despliegue al VPS no se automatiza todavía: necesita las credenciales del se
 
 ## API REST
 
-Todas las rutas, salvo registro, login, verificación de correo, reenvío de código y healthcheck, requieren la cabecera:
+Todas las rutas, salvo registro, login, verificación de correo, reenvío de código, refresh, logout y healthcheck, requieren la cabecera:
 
 ```http
 Authorization: Bearer <token>
@@ -399,15 +414,18 @@ Authorization: Bearer <token>
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
-| `POST` | `/api/v1/auth/register` | Crea la cuenta y envía el código de verificación (sin JWT todavía) |
-| `POST` | `/api/v1/auth/verify-email` | Verifica el código, activa la cuenta y devuelve JWT + usuario |
+| `POST` | `/api/v1/auth/register` | Crea la cuenta y envía el código de verificación (sin token todavía) |
+| `POST` | `/api/v1/auth/verify-email` | Verifica el código, activa la cuenta y devuelve un access token + cookie de refresco |
 | `POST` | `/api/v1/auth/resend-verification` | Reenvía el código con límite de 60 segundos |
 | `POST` | `/api/v1/auth/login` | Inicia sesión; devuelve 403 si el correo no está verificado |
+| `POST` | `/api/v1/auth/refresh` | Rota la cookie de refresco y devuelve un access token nuevo |
+| `POST` | `/api/v1/auth/logout` | Revoca la sesión actual y limpia la cookie |
+| `POST` | `/api/v1/auth/logout-all` | Cierra todas las sesiones e invalida los tokens previos |
 | `GET` | `/api/v1/auth/me` | Perfil del usuario autenticado |
 | `PATCH` | `/api/v1/auth/me` | Actualiza el nombre visible |
-| `POST` | `/api/v1/auth/change-password` | Cambia la contraseña |
+| `POST` | `/api/v1/auth/change-password` | Cambia la contraseña e invalida todas las sesiones |
 
-`POST /auth/register` devuelve `verificationRequired`, `email`, `expiresInSeconds` y `resendAfterSeconds`, pero **no un JWT**. `POST /auth/verify-email` devuelve el JWT y el usuario cuando el código es correcto. Si se intenta entrar con una cuenta sin verificar, el login responde `403` con `verificationRequired: true` y los segundos restantes de código y reenvío.
+`POST /auth/register` devuelve `verificationRequired`, `email`, `expiresInSeconds` y `resendAfterSeconds`, pero **no un token**. `POST /auth/verify-email` devuelve el access token (15 min) y el usuario, y fija la cookie de refresco (30 días). Si se intenta entrar con una cuenta sin verificar, el login responde `403` con `verificationRequired: true` y los segundos restantes de código y reenvío. Las llamadas a `/auth/refresh` y `/auth/logout` se autentican con esa cookie, no con el access token.
 
 ### Vehículos y análisis
 
@@ -570,21 +588,26 @@ openssl rand -base64 48   # úsalo como JWT_SECRET
 Edita `.env`:
 
 ```dotenv
+SPRING_PROFILES_ACTIVE=prod
 POSTGRES_DB=carhealth
 POSTGRES_USER=carhealth
 POSTGRES_PASSWORD=<secreto-largo>
 JWT_SECRET=<secreto-de-al-menos-32-bytes>
-JWT_EXPIRATION_DAYS=30
+JWT_ACCESS_EXPIRATION_MINUTES=15
+JWT_REFRESH_EXPIRATION_DAYS=30
+COOKIE_SECURE=true
 
 # Producción con dominio y HTTPS automático:
 SITE_ADDRESS=carhealth.tudominio.com
 
-# En local/pruebas por HTTP:
+# En local/pruebas por HTTP usa el perfil dev y COOKIE_SECURE=false:
+# SPRING_PROFILES_ACTIVE=dev
+# COOKIE_SECURE=false
 # SITE_ADDRESS=http://localhost
 
 DEMO_DATA=false
-# Ponlo a false si no quieres Swagger público:
-SPRINGDOC_ENABLED=true
+# Swagger desactivado por defecto en producción:
+SPRINGDOC_ENABLED=false
 CORS_ORIGINS=http://localhost
 
 # Correo real de verificación (ejemplo con un SMTP estándar):
@@ -600,9 +623,11 @@ MAIL_FROM=no-reply@tudominio.com
 MAIL_FROM_NAME=Car Health
 ```
 
-En local puedes dejar `MAIL_ENABLED=false`: el backend escribe el código de 6 dígitos en su log para que puedas completar el registro sin configurar SMTP. Para revisar el correo HTML sin enviarlo a Internet, usa [Mailpit](#correo-de-verificación-en-local-con-mailpit).
+En producción `MAIL_ENABLED=true` es obligatorio: si el correo está desactivado, el backend no arranca para no escribir códigos de verificación en los logs. Para un entorno local por HTTP puedes usar `SPRING_PROFILES_ACTIVE=dev`, `COOKIE_SECURE=false` y `MAIL_ENABLED=false`; en ese perfil el código de 6 dígitos sí aparece en el log. Para revisar el correo HTML sin enviarlo a Internet, usa [Mailpit](#correo-de-verificación-en-local-con-mailpit).
 
-> `DEMO_DATA=false` evita crear la cuenta demo en producción. Si quieres enseñar la app con datos de ejemplo, cámbialo a `true` solo en un entorno controlado.
+> `DEMO_DATA=false` evita crear la cuenta demo en producción. Si intentas activarlo con el perfil `prod`, el backend rechaza el arranque.
+
+> Al actualizar desde una versión anterior, Flyway aplica la migración `V3__auth_sessions_and_audit.sql`. Los JWT antiguos dejan de ser válidos porque no incluyen `token_version`; los usuarios tendrán que iniciar sesión una vez. A partir de ahí, el access token dura 15 minutos y el refresh token rota cada 30 días.
 
 ### 2. Levantar la stack
 
@@ -733,19 +758,25 @@ DB_PASSWORD=carhealth \
 
 ## Seguridad y mantenimiento
 
-- **JWT**: el token se firma con `JWT_SECRET`; usa un valor aleatorio largo y distinto por entorno. La API es stateless y no expone sesiones de servidor.
-- **Contraseñas**: se almacenan con BCrypt; nunca se devuelven en las respuestas.
-- **Verificación de correo**: los códigos de 6 dígitos también se almacenan con BCrypt, caducan a los 10 minutos y tienen un máximo de 5 intentos. No se entrega ningún JWT antes de verificar la cuenta.
+- **Sesiones**: access token JWT corto (15 minutos por defecto) y refresh token rotatorio de 30 días. El refresh token se guarda hasheado en la base de datos y viaja en una cookie `HttpOnly`, `Secure` y `SameSite=Strict`. Si se reutiliza un token ya rotado se revoca toda la familia.
+- **Revocación**: cada usuario tiene una `token_version` incluida en el JWT. Cambiar la contraseña o llamar a `POST /api/v1/auth/logout-all` la incrementa y revoca todos los refresh tokens, de modo que los access tokens anteriores dejan de valer de inmediato.
+- **Secretos JWT**: `JWT_SECRET` no tiene valor por defecto. En `prod` el backend no arranca si falta o mide menos de 32 bytes; en `dev`/`test` puede generar uno efímero. Usa un valor aleatorio largo y distinto por entorno. Al rotarlo se invalidan los access tokens; para invalidar también los refresh tokens, llama a `logout-all` o cambia la contraseña (incrementa `token_version`).
+- **Contraseñas**: se almacenan con BCrypt; nunca se devuelven en las respuestas. Los intentos de login usan un hash dummy para que un correo inexistente tarde lo mismo que uno real y no se pueda enumerar por tiempo.
+- **Fuerza bruta**: tras 5 fallos por IP + cuenta (30 por IP) se aplica un bloqueo temporal con backoff exponencial. Los intentos bloqueados y los eventos de autenticación quedan en la tabla `auth_events`.
+- **Verificación de correo**: los códigos de 6 dígitos también se almacenan con BCrypt, caducan a los 10 minutos y tienen un máximo de 5 intentos. No se entrega ningún token antes de verificar la cuenta.
+- **Recuperación de contraseña**: el esquema incluye `password_reset_tokens` con hash, caducidad y marca de uso para poder añadir el flujo sin almacenar tokens en claro.
+- **CSP y HSTS**: Nginx y Caddy añaden `Content-Security-Policy` estricta, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy` y `Permissions-Policy`. El script de tema es un archivo externo y el build de Angular no inserta scripts inline.
+- **Token en el navegador**: el access token vive solo en memoria; nunca se guarda en `localStorage`. Al recargar, la app renueva la sesión con la cookie de refresco.
 - **Aislamiento**: cada consulta comprueba la propiedad del vehículo. Un usuario no puede leer ni modificar datos de otro.
 - **Validación**: los DTO usan Jakarta Validation y los errores se normalizan a `ProblemDetail`.
-- **H2**: la consola está pensada solo para desarrollo y se desactiva con `H2_CONSOLE=false` en Docker.
-- **Swagger**: se puede desactivar en producción con `SPRINGDOC_ENABLED=false`; si lo dejas activo, recuerda que las rutas de documentación son públicas.
+- **Perfiles**: `dev` activa H2, demo y Swagger; `prod` (y el arranque sin perfil) los desactiva. `DEMO_DATA=true` fuera de `dev`/`test` aborta el arranque.
+- **Correo**: fuera de `dev`/`test`, `MAIL_ENABLED=false` aborta el arranque para no filtrar códigos de verificación en los logs.
 - **Cifrado en reposo**: el volumen de PostgreSQL debe vivir sobre LUKS. Las copias se cifran con GPG AES-256, se validan con `pg_restore` y se verifican restaurándolas en una base temporal. Ver [docs/backups.md](docs/backups.md).
 - **Copias de seguridad**: diarias a las 03:30, retención de 14 días, RPO 24 h y RTO ~1 h. `pg_dump` usa un rol de solo lectura sin contraseña; los archivos y la clave quedan con permisos `600`.
 - **Secretos**: `.env` está ignorado por Git. No subas nunca la contraseña de PostgreSQL ni el secreto JWT.
 - **HTTPS**: Caddy obtiene y renueva los certificados automáticamente si `SITE_ADDRESS` es un dominio real con DNS apuntando al servidor. La geolocalización del navegador exige HTTPS (o `localhost`).
 - **Geocodificación**: la búsqueda de lugares se envía a `photon.komoot.io`, que usa datos de OpenStreetMap. No se envía el token JWT ni datos del vehículo; solo el texto buscado y, si usas «Usar mi ubicación», las coordenadas. Photon no permite forzar el idioma de los nombres propios (`lang=es` no está soportado): los nombres se muestran tal y como están en OpenStreetMap y la interfaz traduce las categorías al español. Si prefieres no depender de un servicio externo, se puede cambiar el proveedor en `place-search.service.ts`.
-- **Actualizaciones**: el service worker sirve la app desde caché; Nginx fuerza `no-cache` para `ngsw-worker.js` e `index.html` para que las versiones nuevas lleguen en la siguiente carga.
+- **Actualizaciones**: el service worker sirve la app desde caché; Nginx fuerza `no-cache` para `ngsw-worker.js`, `index.html` y `theme-init.js` para que las versiones nuevas lleguen en la siguiente carga.
 
 ---
 

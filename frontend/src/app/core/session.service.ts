@@ -1,7 +1,8 @@
 import { Injectable, computed, signal } from '@angular/core';
 import type { AuthResponse, User } from './models';
 
-const TOKEN_KEY = 'ch-token';
+// Clave antigua: se elimina al arrancar para no dejar tokens persistentes.
+const LEGACY_TOKEN_KEY = 'ch-token';
 const USER_KEY = 'ch-user';
 
 function readUser(): User | null {
@@ -15,7 +16,8 @@ function readUser(): User | null {
 
 @Injectable({ providedIn: 'root' })
 export class SessionService {
-  private readonly tokenState = signal<string | null>(this.readToken());
+  // El access token vive solo en memoria. Un XSS no puede leerlo desde localStorage.
+  private readonly tokenState = signal<string | null>(null);
   private readonly userState = signal<User | null>(readUser());
 
   readonly token = this.tokenState.asReadonly();
@@ -28,11 +30,18 @@ export class SessionService {
     return name.split(/\s+/)[0];
   });
 
+  constructor() {
+    try {
+      localStorage.removeItem(LEGACY_TOKEN_KEY);
+    } catch {
+      // Almacenamiento no disponible.
+    }
+  }
+
   save(response: AuthResponse): void {
     this.tokenState.set(response.token);
     this.userState.set(response.user);
     try {
-      localStorage.setItem(TOKEN_KEY, response.token);
       localStorage.setItem(USER_KEY, JSON.stringify(response.user));
     } catch {
       // El token sigue disponible en memoria aunque el almacenamiento esté bloqueado.
@@ -52,18 +61,10 @@ export class SessionService {
     this.tokenState.set(null);
     this.userState.set(null);
     try {
-      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(LEGACY_TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
     } catch {
       // Ignorar.
-    }
-  }
-
-  private readToken(): string | null {
-    try {
-      return localStorage.getItem(TOKEN_KEY);
-    } catch {
-      return null;
     }
   }
 }

@@ -26,7 +26,7 @@ public final class AuthDtos {
     public record UserDto(Long id, String email, String displayName, Instant createdAt) {
     }
 
-    public record AuthResponse(String token, UserDto user) {
+    public record AuthResponse(String token, long expiresInSeconds, UserDto user) {
     }
 
     public record VerifyEmailRequest(
