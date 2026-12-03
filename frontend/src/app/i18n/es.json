@@ -694,7 +694,7 @@
     "toastCreated": "{vehicle} ya está en tu garaje.",
     "toastDeleted": "Vehículo eliminado.",
     "toastProfile": "Perfil actualizado.",
-    "toastPassword": "Contraseña actualizada.",
+    "toastPassword": "Contraseña actualizada. Vuelve a iniciar sesión.",
     "toastDiscarded": "Cambio descartado.",
     "errorNameEmpty": "El nombre no puede estar vacío.",
     "errorPasswords": "Las contraseñas nuevas no coinciden.",

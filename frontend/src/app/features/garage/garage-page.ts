@@ -92,7 +92,10 @@ export class GaragePageComponent {
     nickname: [''],
     brand: ['', [Validators.required, Validators.maxLength(60)]],
     model: ['', [Validators.required, Validators.maxLength(80)]],
-    year: [new Date().getFullYear(), [Validators.required, Validators.min(1950), Validators.max(2100)]],
+    year: [
+      new Date().getFullYear(),
+      [Validators.required, Validators.min(1950), Validators.max(2100)],
+    ],
     currentOdometer: [0, [Validators.required, Validators.min(0)]],
     licensePlate: ['', [Validators.maxLength(20)]],
     fuelType: ['GASOLINE_95' as FuelType, [Validators.required]],
@@ -365,6 +368,8 @@ export class GaragePageComponent {
           this.passwordOpen.set(false);
           this.passwordForm.reset({ currentPassword: '', newPassword: '', confirmPassword: '' });
           this.toast.success(this.i18n.t('garage.toastPassword'));
+          // El backend invalida todos los tokens: hay que volver a iniciar sesión.
+          this.auth.logout();
         },
         error: (error: unknown) => this.passwordError.set(errorMessage(error)),
       });
