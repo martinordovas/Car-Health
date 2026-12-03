@@ -91,5 +91,5 @@ Cuando el usuario registra un nuevo `FuelLog`:
 ## 5. Especificaciones de Despliegue (Docker & VPS Debian)
 - Imagen multi-etapa con Temurin Java 17/21 para el backend.
 - Contenedor Nginx estático para el build de Angular.
-- Contenedor PostgreSQL oficial con volumen persistente cifrado.
+- Contenedor PostgreSQL oficial con volumen persistente cifrado (LUKS; ver `docs/backups.md`).
 - Proxy inverso central (Caddy o Nginx) manejando terminación SSL y enrutando `/api/` al backend y `/` al frontend.

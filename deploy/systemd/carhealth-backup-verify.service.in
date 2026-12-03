@@ -1,0 +1,13 @@
+[Unit]
+Description=Car Health · verificación semanal de la última copia de PostgreSQL
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=@CARHEALTH_USER@
+WorkingDirectory=@CARHEALTH_DIR@
+ExecStart="@CARHEALTH_DIR@/scripts/restore.sh" --latest --verify
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h

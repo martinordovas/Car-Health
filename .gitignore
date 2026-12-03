@@ -15,6 +15,11 @@ frontend/*.log
 !.env.example
 backend/src/main/resources/application-local.yml
 
+# Copias de seguridad cifradas y clave de cifrado
+backups/
+secrets/*
+!secrets/.gitkeep
+
 # Sistema / editor
 .DS_Store
 Thumbs.db
