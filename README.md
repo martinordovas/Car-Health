@@ -360,6 +360,23 @@ El test de integración `ApiFlowIntegrationTest` levanta la aplicación con H2 e
 - dashboard, estadísticas y dossier PDF;
 - validación de peticiones, borrado de vehículos y correo duplicado.
 
+#### PostgreSQL 17 (Testcontainers)
+
+H2 no reproduce los tipos, índices ni constraints de PostgreSQL, así que las migraciones Flyway y las consultas críticas también se validan contra el motor real:
+
+```bash
+cd backend
+./mvnw verify -Ppostgres-it
+```
+
+El perfil `postgres-it` levanta `postgres:17-alpine` con Testcontainers (necesita Docker) y ejecuta los tests `*IT`:
+
+- `FlywayMigrationIT`: aplica todas las migraciones desde cero, comprueba tipos `NUMERIC`/`TIMESTAMPTZ`, índices y constraints, y migra una base de datos que ya tiene datos (V1–V2 → V3) sin perderlos.
+- `ApiFlowPostgresIT`: repite el flujo funcional completo contra PostgreSQL.
+- `PostgresPersistenceIT`: precisión decimal y de instantes, unicidad de mutaciones offline, `CHECK`, borrado en cascada y revocación de refresh tokens.
+
+`./mvnw test` sigue funcionando sin Docker y sin levantar el contenedor.
+
 ### Frontend
 
 ```bash
@@ -387,8 +404,9 @@ El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) se lanza en c
 | Job | Comprobaciones |
 | --- | --- |
 | `Backend tests (JUnit)` | `./mvnw verify` con JDK 21: JUnit 5 + MockMvc sobre H2 en memoria y empaquetado del JAR. |
+| `Backend tests (PostgreSQL 17)` | `./mvnw verify -Ppostgres-it` con JDK 21 y Testcontainers: migraciones Flyway reales y tests de integración contra `postgres:17-alpine`. |
 | `Frontend tests (Vitest)` | `npm test` con Vitest y `npm run build` con la configuración de producción. |
-| `CI OK` | Resume ambos jobs: solo pasa si los dos han terminado en verde. |
+| `CI OK` | Resume los tres jobs: solo pasa si todos han terminado en verde. |
 
 Así, un pull request se valida antes del merge y, una vez integrado, `main` o `develop` vuelven a ejecutar toda la suite sobre el commit resultante. Para impedir merges con tests en rojo, activa la protección de rama y marca `CI OK` como *required status check*.
 
@@ -719,7 +737,7 @@ DB_PASSWORD=carhealth \
 │   │   └── service/         # Lógica de negocio, estadísticas y PDF
 │   ├── src/main/resources/
 │   │   └── db/migration/    # Flyway
-│   ├── src/test/            # Integración con H2
+│   ├── src/test/            # Integración con H2 y PostgreSQL 17
 │   ├── Dockerfile
 │   └── pom.xml
 ├── frontend/

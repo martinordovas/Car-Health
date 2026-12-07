@@ -1,0 +1,19 @@
+# Perfil de los tests de integración que corren contra PostgreSQL 17 real
+# (Testcontainers). Se activa junto al perfil `test`, que aporta el resto de
+# configuración (JWT, correo, rate limit, CORS...).
+#
+# La URL, el usuario y la contraseña los inyecta PostgresTestSupport desde el
+# contenedor, de modo que este fichero solo fija el comportamiento del esquema.
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+logging:
+  level:
+    org.flywaydb: info
+    org.testcontainers: info
