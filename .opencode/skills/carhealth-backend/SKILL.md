@@ -37,14 +37,16 @@ description: Úsala para cambios en la API Spring Boot de Car Health: controller
 2. Si hay esquema nuevo, crea la migración y verifica H2/PostgreSQL.
 3. Implementa repositorio, servicio y controller en ese orden.
 4. Añade tests de integración con H2 en `ApiFlowIntegrationTest` o un test específico.
-5. Ejecuta `./mvnw test` desde `backend/`.
-6. Si el cambio afecta a la UI, continúa con `carhealth-frontend`.
+5. Si el cambio toca el esquema, constraints o consultas críticas, añade o amplía un `*IT` de PostgreSQL y ejecútalo con `./mvnw verify -Ppostgres-it`.
+6. Ejecuta `./mvnw test` desde `backend/`.
+7. Si el cambio afecta a la UI, continúa con `carhealth-frontend`.
 
 ## Comandos
 
 ```bash
 cd backend
-./mvnw test
+./mvnw test                      # suite rápida sobre H2, sin Docker
+./mvnw verify -Ppostgres-it      # migraciones y tests *IT contra PostgreSQL 17
 ./mvnw spring-boot:run
 ```
 
