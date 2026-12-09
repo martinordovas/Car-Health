@@ -143,6 +143,7 @@ public class MaintenanceService {
 
     private Map<String, Object> ruleSnapshot(MaintenanceRule rule) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("vehicleId", rule.getVehicle() != null ? rule.getVehicle().getId() : null);
         snapshot.put("name", rule.getName());
         snapshot.put("category", rule.getCategory() != null ? rule.getCategory().name() : null);
         snapshot.put("intervalKm", rule.getIntervalKm());

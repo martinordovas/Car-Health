@@ -270,6 +270,7 @@ public class FuelLogService {
 
     private Map<String, Object> fuelLogSnapshot(FuelLog log) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("vehicleId", log.getVehicle() != null ? log.getVehicle().getId() : null);
         snapshot.put("date", log.getDate());
         snapshot.put("odometer", log.getOdometer());
         snapshot.put("liters", log.getLiters());

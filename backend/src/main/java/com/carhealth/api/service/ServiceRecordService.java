@@ -152,6 +152,7 @@ public class ServiceRecordService {
 
     private Map<String, Object> serviceRecordSnapshot(ServiceRecord record) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("vehicleId", record.getVehicle() != null ? record.getVehicle().getId() : null);
         snapshot.put("date", record.getDate());
         snapshot.put("odometer", record.getOdometer());
         snapshot.put("category", record.getCategory() != null ? record.getCategory().name() : null);
