@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Base64;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -373,6 +374,58 @@ public abstract class AbstractApiFlowTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(ruleBody))
                 .andExpect(status().isCreated());
+    }
+
+    @Test
+    void returnsTheVehiclePhotoOnlyFromThePhotoEndpoint() throws Exception {
+        String photoData = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        String token = registerAndVerify("photo-" + UUID.randomUUID() + "@carhealth.test", "Foto");
+
+        long vehicleId = ((Number) JsonPath.read(mockMvc.perform(post("/api/v1/vehicles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"brand":"Seat","model":"León","year":2021,"nickname":"Foto",
+                                 "currentOdometer":10000,"fuelType":"GASOLINE_95","photoData":"%s"}
+                                """.formatted(photoData)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.photoData").value(photoData))
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+
+        // El listado no arrastra la foto completa.
+        mockMvc.perform(get("/api/v1/vehicles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].photoData").doesNotExist());
+
+        // El detalle sí la incluye para editar el vehículo.
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.photoData").value(photoData));
+
+        MvcResult photo = mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/photo", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "image/png"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
+                        org.hamcrest.Matchers.containsString("private")))
+                .andExpect(header().exists(HttpHeaders.ETAG))
+                .andReturn();
+
+        byte[] expected = Base64.getDecoder().decode(photoData.substring(photoData.indexOf(',') + 1));
+        assertThat(photo.getResponse().getContentAsByteArray()).isEqualTo(expected);
+
+        String etag = photo.getResponse().getHeader(HttpHeaders.ETAG);
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/photo", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .header(HttpHeaders.IF_NONE_MATCH, etag))
+                .andExpect(status().isNotModified());
+
+        String outsider = registerAndVerify("photo-outsider-" + UUID.randomUUID() + "@carhealth.test", "Ajeno");
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/photo", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + outsider))
+                .andExpect(status().isNotFound());
     }
 
     @Test

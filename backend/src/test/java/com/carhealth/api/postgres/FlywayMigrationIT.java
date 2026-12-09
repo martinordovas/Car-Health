@@ -52,9 +52,9 @@ class FlywayMigrationIT extends AbstractPostgresIT {
 
         assertThat(applied)
                 .extracting((MigrationInfo info) -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5");
+                .containsExactly("1", "2", "3", "4", "5", "6");
         assertThat(applied).allMatch(info -> info.getState() == MigrationState.SUCCESS);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("5");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("6");
         assertThat(flyway.info().pending()).isEmpty();
 
         // Falla si una migración ya aplicada se editó (checksum distinto) o si
@@ -71,7 +71,8 @@ class FlywayMigrationIT extends AbstractPostgresIT {
         assertThat(columnType("fuel_logs", "total_cost")).isEqualTo("numeric(10,2)");
         assertThat(columnType("fuel_logs", "board_computer_avg")).isEqualTo("numeric(5,2)");
         assertThat(columnType("vehicles", "purchase_price")).isEqualTo("numeric(12,2)");
-        assertThat(columnType("vehicles", "photo_data")).isEqualTo("character varying(1000000)");
+        assertThat(columnType("vehicle_photos", "data_url")).isEqualTo("character varying(1000000)");
+        assertThat(columnExists("vehicles", "photo_data")).isFalse();
         assertThat(columnType("users", "created_at")).isEqualTo("timestamp(6) with time zone");
         assertThat(columnType("refresh_tokens", "expires_at")).isEqualTo("timestamp(6) with time zone");
         assertThat(columnType("service_records", "service_date")).isEqualTo("date");
@@ -101,6 +102,7 @@ class FlywayMigrationIT extends AbstractPostgresIT {
         assertThat(deleteRulesOf("fuel_logs")).containsExactly("CASCADE");
         assertThat(deleteRulesOf("service_records")).contains("CASCADE");
         assertThat(deleteRulesOf("part_items")).containsExactly("CASCADE");
+        assertThat(deleteRulesOf("vehicle_photos")).containsExactly("CASCADE");
     }
 
     @Test
@@ -117,6 +119,7 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .migrate();
 
         BigDecimal liters = new BigDecimal("42.750");
+        String legacyPhoto = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
         long userId;
         long vehicleId;
         long fuelLogId;
@@ -127,9 +130,9 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                     "INSERT INTO users (email, password_hash, display_name) VALUES (?, ?, ?) RETURNING id",
                     "legacy-" + UUID.randomUUID() + "@carhealth.test", "{noop}legacy", "Usuario heredado");
             vehicleId = insertReturningId(connection,
-                    "INSERT INTO vehicles (user_id, brand, model, model_year, current_odometer) "
-                            + "VALUES (?, ?, ?, ?, ?) RETURNING id",
-                    userId, "Seat", "Ibiza", 2019, 50000);
+                    "INSERT INTO vehicles (user_id, brand, model, model_year, current_odometer, photo_data) "
+                            + "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+                    userId, "Seat", "Ibiza", 2019, 50000, legacyPhoto);
             fuelLogId = insertReturningId(connection,
                     "INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost, client_mutation_id) "
                             + "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
@@ -151,14 +154,19 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .migrate();
 
         assertThat(upgrade.success).isTrue();
-        assertThat(upgrade.migrationsExecuted).isEqualTo(3);
-        assertThat(upgrade.targetSchemaVersion).isEqualTo("5");
+        assertThat(upgrade.migrationsExecuted).isEqualTo(4);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("6");
 
         // 3. Los datos siguen ahí y las columnas nuevas tienen sus valores por defecto.
         try (Connection connection = connect(database)) {
             assertThat(queryInt(connection, "SELECT token_version FROM users WHERE id = ?", userId)).isZero();
             assertThat(queryBoolean(connection, "SELECT email_verified FROM users WHERE id = ?", userId)).isFalse();
             assertThat(queryString(connection, "SELECT brand FROM vehicles WHERE id = ?", vehicleId)).isEqualTo("Seat");
+            assertThat(columnExists(connection, "vehicles", "photo_data")).isFalse();
+            assertThat(queryString(connection,
+                    "SELECT content_type FROM vehicle_photos WHERE vehicle_id = ?", vehicleId)).isEqualTo("image/png");
+            assertThat(queryString(connection,
+                    "SELECT data_url FROM vehicle_photos WHERE vehicle_id = ?", vehicleId)).isEqualTo(legacyPhoto);
             assertThat(queryBigDecimal(connection, "SELECT liters FROM fuel_logs WHERE id = ?", fuelLogId))
                     .isEqualTo(liters);
             assertThat(queryString(connection, "SELECT client_mutation_id FROM fuel_logs WHERE id = ?", fuelLogId))
@@ -209,6 +217,16 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                   AND relation.relname = ?
                   AND attribute.attname = ?
                 """, String.class, table, column);
+    }
+
+    private boolean columnExists(String table, String column) {
+        Boolean exists = jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
+                )
+                """, Boolean.class, table, column);
+        return Boolean.TRUE.equals(exists);
     }
 
     private boolean isIdentityColumn(String table, String column) {
@@ -314,6 +332,22 @@ class FlywayMigrationIT extends AbstractPostgresIT {
             try (ResultSet resultSet = statement.executeQuery()) {
                 assertThat(resultSet.next()).isTrue();
                 return resultSet.getBigDecimal(1);
+            }
+        }
+    }
+
+    private boolean columnExists(Connection connection, String table, String column) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
+                )
+                """)) {
+            statement.setString(1, table);
+            statement.setString(2, column);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                assertThat(resultSet.next()).isTrue();
+                return resultSet.getBoolean(1);
             }
         }
     }

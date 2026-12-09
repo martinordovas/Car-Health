@@ -9,6 +9,7 @@ import com.carhealth.api.service.VehicleService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -21,11 +22,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 
 @RestController
@@ -84,6 +87,28 @@ public class VehicleController {
             @AuthenticationPrincipal AuthUser user,
             @PathVariable Long vehicleId) {
         vehicleService.delete(vehicleId, user.id());
+    }
+
+    @GetMapping("/{vehicleId}/photo")
+    @Operation(summary = "Foto del vehículo")
+    public ResponseEntity<byte[]> photo(
+            @AuthenticationPrincipal AuthUser user,
+            @PathVariable Long vehicleId,
+            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
+        VehicleService.Photo photo = vehicleService.getPhoto(vehicleId, user.id());
+        String quotedEtag = "\"" + photo.etag() + "\"";
+        CacheControl cache = CacheControl.maxAge(Duration.ofDays(1)).cachePrivate();
+        if (quotedEtag.equals(ifNoneMatch)) {
+            return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
+                    .cacheControl(cache)
+                    .header(HttpHeaders.ETAG, quotedEtag)
+                    .build();
+        }
+        return ResponseEntity.ok()
+                .cacheControl(cache)
+                .header(HttpHeaders.ETAG, quotedEtag)
+                .contentType(MediaType.parseMediaType(photo.contentType()))
+                .body(photo.bytes());
     }
 
     @GetMapping("/{vehicleId}/dashboard")

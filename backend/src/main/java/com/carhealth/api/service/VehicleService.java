@@ -5,15 +5,21 @@ import com.carhealth.api.domain.MaintenanceRule;
 import com.carhealth.api.domain.ServiceCategory;
 import com.carhealth.api.domain.User;
 import com.carhealth.api.domain.Vehicle;
+import com.carhealth.api.domain.VehiclePhoto;
 import com.carhealth.api.dto.VehicleDtos;
 import com.carhealth.api.error.ApiException;
 import com.carhealth.api.repository.MaintenanceRuleRepository;
 import com.carhealth.api.repository.UserRepository;
+import com.carhealth.api.repository.VehiclePhotoRepository;
 import com.carhealth.api.repository.VehicleRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 
 @Service
@@ -22,25 +28,28 @@ public class VehicleService {
     private final VehicleRepository vehicleRepository;
     private final UserRepository userRepository;
     private final MaintenanceRuleRepository maintenanceRuleRepository;
+    private final VehiclePhotoRepository vehiclePhotoRepository;
 
     public VehicleService(VehicleRepository vehicleRepository,
                           UserRepository userRepository,
-                          MaintenanceRuleRepository maintenanceRuleRepository) {
+                          MaintenanceRuleRepository maintenanceRuleRepository,
+                          VehiclePhotoRepository vehiclePhotoRepository) {
         this.vehicleRepository = vehicleRepository;
         this.userRepository = userRepository;
         this.maintenanceRuleRepository = maintenanceRuleRepository;
+        this.vehiclePhotoRepository = vehiclePhotoRepository;
     }
 
     @Transactional(readOnly = true)
     public List<VehicleDtos.VehicleDto> list(Long userId) {
         return vehicleRepository.findByUserIdOrderByCreatedAtAsc(userId).stream()
-                .map(this::toDto)
+                .map(vehicle -> toDto(vehicle, false))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public VehicleDtos.VehicleDto get(Long vehicleId, Long userId) {
-        return toDto(requireVehicle(vehicleId, userId));
+        return toDto(requireVehicle(vehicleId, userId), true);
     }
 
     @Transactional
@@ -50,15 +59,17 @@ public class VehicleService {
         Vehicle vehicle = new Vehicle(user);
         apply(vehicle, request);
         vehicleRepository.save(vehicle);
+        savePhoto(vehicle.getId(), request.photoData());
         seedDefaultRules(vehicle);
-        return toDto(vehicle);
+        return toDto(vehicle, true);
     }
 
     @Transactional
     public VehicleDtos.VehicleDto update(Long vehicleId, Long userId, VehicleDtos.VehicleRequest request) {
         Vehicle vehicle = requireVehicle(vehicleId, userId);
         apply(vehicle, request);
-        return toDto(vehicle);
+        savePhoto(vehicle.getId(), request.photoData());
+        return toDto(vehicle, true);
     }
 
     @Transactional
@@ -85,9 +96,16 @@ public class VehicleService {
     }
 
     public VehicleDtos.VehicleDto toDto(Vehicle vehicle) {
+        return toDto(vehicle, true);
+    }
+
+    public VehicleDtos.VehicleDto toDto(Vehicle vehicle, boolean includePhoto) {
         String name = vehicle.getNickname() != null && !vehicle.getNickname().isBlank()
                 ? vehicle.getNickname().trim()
                 : vehicle.getBrand() + " " + vehicle.getModel();
+        String photoData = includePhoto
+                ? vehiclePhotoRepository.findById(vehicle.getId()).map(VehiclePhoto::getDataUrl).orElse(null)
+                : null;
         return new VehicleDtos.VehicleDto(
                 vehicle.getId(),
                 name,
@@ -103,7 +121,7 @@ public class VehicleService {
                 vehicle.getPurchasePrice(),
                 vehicle.getFuelType(),
                 vehicle.getColor(),
-                vehicle.getPhotoData(),
+                photoData,
                 vehicle.getCreatedAt());
     }
 
@@ -120,7 +138,60 @@ public class VehicleService {
         vehicle.setPurchasePrice(request.purchasePrice());
         vehicle.setFuelType(request.fuelType() != null ? request.fuelType() : FuelType.GASOLINE_95);
         vehicle.setColor(trimToNull(request.color()));
-        vehicle.setPhotoData(normalizePhoto(request.photoData()));
+    }
+
+    private void savePhoto(Long vehicleId, String photoData) {
+        String normalized = normalizePhoto(photoData);
+        if (normalized == null) {
+            vehiclePhotoRepository.deleteByVehicleId(vehicleId);
+            return;
+        }
+        VehiclePhoto photo = vehiclePhotoRepository.findById(vehicleId)
+                .orElseGet(() -> new VehiclePhoto(vehicleId));
+        photo.update(contentType(normalized), normalized);
+        vehiclePhotoRepository.save(photo);
+    }
+
+    private String contentType(String dataUrl) {
+        if (dataUrl.startsWith("data:image/png;base64,")) {
+            return "image/png";
+        }
+        if (dataUrl.startsWith("data:image/webp;base64,")) {
+            return "image/webp";
+        }
+        if (dataUrl.startsWith("data:image/avif;base64,")) {
+            return "image/avif";
+        }
+        return "image/jpeg";
+    }
+
+    public Photo getPhoto(Long vehicleId, Long userId) {
+        requireVehicle(vehicleId, userId);
+        VehiclePhoto photo = vehiclePhotoRepository.findById(vehicleId)
+                .orElseThrow(() -> ApiException.notFound("Este vehículo no tiene foto."));
+        byte[] bytes = decodePhoto(photo.getDataUrl());
+        return new Photo(bytes, photo.getContentType(), sha256(bytes));
+    }
+
+    private byte[] decodePhoto(String dataUrl) {
+        int comma = dataUrl.indexOf(',');
+        if (comma < 0) {
+            throw ApiException.badRequest("La foto del vehículo no es válida.");
+        }
+        try {
+            return Base64.getDecoder().decode(dataUrl.substring(comma + 1));
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.badRequest("La foto del vehículo no es válida.");
+        }
+    }
+
+    private String sha256(byte[] bytes) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(bytes));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 no está disponible", ex);
+        }
     }
 
     private String normalizePhoto(String photoData) {
@@ -159,5 +230,8 @@ public class VehicleService {
 
     private String trimToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    public record Photo(byte[] bytes, String contentType, String etag) {
     }
 }
