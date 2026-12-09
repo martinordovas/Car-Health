@@ -52,9 +52,9 @@ class FlywayMigrationIT extends AbstractPostgresIT {
 
         assertThat(applied)
                 .extracting((MigrationInfo info) -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7");
         assertThat(applied).allMatch(info -> info.getState() == MigrationState.SUCCESS);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("6");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("7");
         assertThat(flyway.info().pending()).isEmpty();
 
         // Falla si una migración ya aplicada se editó (checksum distinto) o si
@@ -91,12 +91,21 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .contains("idx_refresh_user", "idx_refresh_family", "idx_refresh_expires");
 
         assertThat(constraintsOf("users")).contains("uk_users_email");
+        assertThat(constraintsOf("vehicles"))
+                .contains("ck_vehicles_current_odometer", "ck_vehicles_purchase_price");
         assertThat(constraintsOf("service_records"))
-                .contains("ck_service_category", "ck_service_performed_by", "uk_service_vehicle_client_mutation")
+                .contains("ck_service_category", "ck_service_performed_by",
+                        "ck_service_odometer", "ck_service_total", "ck_service_labor",
+                        "uk_service_vehicle_client_mutation")
                 .doesNotContain("uk_service_client_mutation");
         assertThat(constraintsOf("fuel_logs"))
-                .contains("uk_fuel_vehicle_client_mutation")
+                .contains("uk_fuel_vehicle_client_mutation", "ck_fuel_odometer", "ck_fuel_liters",
+                        "ck_fuel_price", "ck_fuel_total", "ck_fuel_board_avg")
                 .doesNotContain("uk_fuel_client_mutation");
+        assertThat(constraintsOf("maintenance_rules"))
+                .contains("ck_rules_interval_km", "ck_rules_interval_months", "ck_rules_baseline_odometer");
+        assertThat(constraintsOf("part_items"))
+                .contains("ck_part_quantity", "ck_part_unit_price");
 
         // Las FK tienen que borrar en cascada igual que asume la aplicación.
         assertThat(deleteRulesOf("fuel_logs")).containsExactly("CASCADE");
@@ -154,8 +163,8 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .migrate();
 
         assertThat(upgrade.success).isTrue();
-        assertThat(upgrade.migrationsExecuted).isEqualTo(4);
-        assertThat(upgrade.targetSchemaVersion).isEqualTo("6");
+        assertThat(upgrade.migrationsExecuted).isEqualTo(5);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("7");
 
         // 3. Los datos siguen ahí y las columnas nuevas tienen sus valores por defecto.
         try (Connection connection = connect(database)) {

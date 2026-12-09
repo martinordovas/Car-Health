@@ -429,6 +429,34 @@ public abstract class AbstractApiFlowTest {
     }
 
     @Test
+    void normalizesPartQuantitiesToTheDatabaseScale() throws Exception {
+        String token = registerAndVerify("quantity-" + UUID.randomUUID() + "@carhealth.test", "Cantidades");
+        long vehicleId = createVehicle(token, "Cantidades");
+
+        String recordBody = """
+                {"date":"%s","odometer":10100,"category":"PREVENTIVE","title":"Aceite",
+                 "laborCost":0,"performedBy":"WORKSHOP",
+                 "parts":[{"partName":"Aceite","quantity":1.005,"unitPrice":10.00}]}
+                """.formatted(LocalDate.now());
+
+        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/service-records", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(recordBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.parts[0].quantity").value(1.01))
+                .andExpect(jsonPath("$.parts[0].lineTotal").value(10.10))
+                .andExpect(jsonPath("$.partsCost").value(10.10))
+                .andExpect(jsonPath("$.totalCost").value(10.10));
+
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/service-records", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].parts[0].quantity").value(1.01))
+                .andExpect(jsonPath("$[0].parts[0].lineTotal").value(10.10));
+    }
+
+    @Test
     void rejectsDuplicatedEmailAndInvalidLogin() throws Exception {
         String email = "duplicate-" + UUID.randomUUID() + "@carhealth.test";
         String body = """

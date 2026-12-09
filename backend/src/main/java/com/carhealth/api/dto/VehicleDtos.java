@@ -1,6 +1,7 @@
 package com.carhealth.api.dto;
 
 import com.carhealth.api.domain.FuelType;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -28,7 +29,7 @@ public final class VehicleDtos {
             @Size(max = 20) String licensePlate,
             @NotNull @Min(0) Integer currentOdometer,
             LocalDate purchaseDate,
-            BigDecimal purchasePrice,
+            @DecimalMin("0.00") BigDecimal purchasePrice,
             FuelType fuelType,
             @Size(max = 32) String color,
             @Size(max = 1_000_000) String photoData) {

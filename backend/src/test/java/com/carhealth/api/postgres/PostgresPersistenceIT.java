@@ -196,6 +196,86 @@ class PostgresPersistenceIT extends AbstractPostgresIT {
     }
 
     @Test
+    void enforcesMoneyKmAndQuantityCheckConstraints() {
+        User user = createUser();
+        Vehicle vehicle = createVehicle(user);
+        ServiceRecord record = new ServiceRecord(vehicle);
+        record.setDate(LocalDate.now());
+        record.setOdometer(1000);
+        record.setCategory(ServiceCategory.PREVENTIVE);
+        record.setTitle("Registro válido");
+        record.setPerformedBy(PerformedBy.WORKSHOP);
+        serviceRecordRepository.saveAndFlush(record);
+
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        assertCheckViolation("ck_vehicles_current_odometer", () -> jdbcTemplate.update(
+                "INSERT INTO vehicles (user_id, brand, model, model_year, current_odometer) VALUES (?, ?, ?, ?, ?)",
+                user.getId(), "Seat", "Ibiza", 2020, -1));
+        assertCheckViolation("ck_vehicles_purchase_price", () -> jdbcTemplate.update(
+                "UPDATE vehicles SET purchase_price = -1 WHERE id = ?", vehicle.getId()));
+
+        assertCheckViolation("ck_fuel_odometer", () -> jdbcTemplate.update("""
+                INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, vehicle.getId(), Timestamp.valueOf(now), -1,
+                new BigDecimal("40.000"), new BigDecimal("1.500"), new BigDecimal("60.00")));
+        assertCheckViolation("ck_fuel_liters", () -> jdbcTemplate.update("""
+                INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, vehicle.getId(), Timestamp.valueOf(now), 1000,
+                BigDecimal.ZERO, new BigDecimal("1.500"), new BigDecimal("60.00")));
+        assertCheckViolation("ck_fuel_price", () -> jdbcTemplate.update("""
+                INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, vehicle.getId(), Timestamp.valueOf(now), 1000,
+                new BigDecimal("40.000"), BigDecimal.ZERO, new BigDecimal("60.00")));
+        assertCheckViolation("ck_fuel_total", () -> jdbcTemplate.update("""
+                INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, vehicle.getId(), Timestamp.valueOf(now), 1000,
+                new BigDecimal("40.000"), new BigDecimal("1.500"), new BigDecimal("-1.00")));
+        assertCheckViolation("ck_fuel_board_avg", () -> jdbcTemplate.update("""
+                INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost, board_computer_avg)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, vehicle.getId(), Timestamp.valueOf(now), 1000,
+                new BigDecimal("40.000"), new BigDecimal("1.500"), new BigDecimal("60.00"), new BigDecimal("-1.00")));
+
+        assertCheckViolation("ck_rules_interval_km", () -> jdbcTemplate.update(
+                "INSERT INTO maintenance_rules (vehicle_id, name, name_key, interval_km) VALUES (?, ?, ?, ?)",
+                vehicle.getId(), "Regla km", "regla km", 0));
+        assertCheckViolation("ck_rules_interval_months", () -> jdbcTemplate.update(
+                "INSERT INTO maintenance_rules (vehicle_id, name, name_key, interval_months) VALUES (?, ?, ?, ?)",
+                vehicle.getId(), "Regla meses", "regla meses", 0));
+        assertCheckViolation("ck_rules_baseline_odometer", () -> jdbcTemplate.update(
+                "INSERT INTO maintenance_rules (vehicle_id, name, name_key, baseline_odometer) VALUES (?, ?, ?, ?)",
+                vehicle.getId(), "Regla base", "regla base", -1));
+
+        assertCheckViolation("ck_service_odometer", () -> jdbcTemplate.update("""
+                INSERT INTO service_records (vehicle_id, service_date, odometer, category, title, performed_by)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, vehicle.getId(), Date.valueOf(LocalDate.now()), -1, "PREVENTIVE", "Odómetro negativo", "WORKSHOP"));
+        assertCheckViolation("ck_service_total", () -> jdbcTemplate.update("""
+                INSERT INTO service_records (vehicle_id, service_date, odometer, category, title, performed_by, total_cost)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, vehicle.getId(), Date.valueOf(LocalDate.now()), 1000, "PREVENTIVE", "Total negativo", "WORKSHOP",
+                new BigDecimal("-1.00")));
+        assertCheckViolation("ck_service_labor", () -> jdbcTemplate.update("""
+                INSERT INTO service_records (vehicle_id, service_date, odometer, category, title, performed_by, labor_cost)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, vehicle.getId(), Date.valueOf(LocalDate.now()), 1000, "PREVENTIVE", "Mano de obra negativa", "WORKSHOP",
+                new BigDecimal("-1.00")));
+
+        assertCheckViolation("ck_part_quantity", () -> jdbcTemplate.update("""
+                INSERT INTO part_items (service_record_id, part_name, quantity, unit_price)
+                VALUES (?, ?, ?, ?)
+                """, record.getId(), "Pieza", BigDecimal.ZERO, new BigDecimal("10.00")));
+        assertCheckViolation("ck_part_unit_price", () -> jdbcTemplate.update("""
+                INSERT INTO part_items (service_record_id, part_name, quantity, unit_price)
+                VALUES (?, ?, ?, ?)
+                """, record.getId(), "Pieza", BigDecimal.ONE, new BigDecimal("-1.00")));
+    }
+
+    @Test
     void cascadesVehicleDeletionInTheDatabase() {
         User user = createUser();
         Vehicle vehicle = createVehicle(user);
@@ -302,6 +382,12 @@ class PostgresPersistenceIT extends AbstractPostgresIT {
                 .extracting(PartItem::getPartName)
                 .containsExactly("Aceite 5W30", "Filtro de aceite");
         assertThat(loaded.getParts().getFirst().getQuantity()).isEqualTo(new BigDecimal("2.00"));
+    }
+
+    private void assertCheckViolation(String constraint, Runnable action) {
+        assertThatThrownBy(action::run)
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining(constraint);
     }
 
     private User createUser() {

@@ -11,6 +11,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 
 @Entity
 @Table(name = "part_items")
@@ -87,7 +88,7 @@ public class PartItem {
     }
 
     public void setQuantity(BigDecimal quantity) {
-        this.quantity = quantity;
+        this.quantity = quantity == null ? null : quantity.setScale(2, RoundingMode.HALF_UP);
     }
 
     public BigDecimal getUnitPrice() {
@@ -99,6 +100,6 @@ public class PartItem {
     }
 
     public BigDecimal lineTotal() {
-        return quantity.multiply(unitPrice);
+        return quantity.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
     }
 }
