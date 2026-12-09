@@ -111,10 +111,6 @@ public class VehicleService {
                 .orElseThrow(() -> ApiException.notFound("Vehículo no encontrado."));
     }
 
-    public VehicleDtos.VehicleDto toDto(Vehicle vehicle) {
-        return toDto(vehicle, true);
-    }
-
     public VehicleDtos.VehicleDto toDto(Vehicle vehicle, boolean includePhoto) {
         String name = vehicle.getNickname() != null && !vehicle.getNickname().isBlank()
                 ? vehicle.getNickname().trim()

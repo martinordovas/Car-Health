@@ -399,11 +399,16 @@ public abstract class AbstractApiFlowTest {
                 .andExpect(jsonPath("$.photoData").value(photoData))
                 .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
 
-        // El listado no arrastra la foto completa.
+        // Ni el listado ni el dashboard arrastran la foto completa.
         mockMvc.perform(get("/api/v1/vehicles")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].photoData").doesNotExist());
+
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/dashboard", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.vehicle.photoData").doesNotExist());
 
         // El detalle sí la incluye para editar el vehículo.
         mockMvc.perform(get("/api/v1/vehicles/{vehicleId}", vehicleId)
