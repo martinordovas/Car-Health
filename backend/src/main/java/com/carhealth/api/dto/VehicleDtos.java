@@ -51,6 +51,8 @@ public final class VehicleDtos {
             FuelType fuelType,
             String color,
             String photoData,
+            long version,
+            Instant updatedAt,
             Instant createdAt) {
     }
 

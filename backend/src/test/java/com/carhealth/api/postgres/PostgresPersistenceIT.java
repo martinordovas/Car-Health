@@ -13,6 +13,10 @@ import com.carhealth.api.repository.RefreshTokenRepository;
 import com.carhealth.api.repository.ServiceRecordRepository;
 import com.carhealth.api.repository.UserRepository;
 import com.carhealth.api.repository.VehicleRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.OptimisticLockException;
+import jakarta.persistence.RollbackException;
 import org.hibernate.Hibernate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -63,6 +67,9 @@ class PostgresPersistenceIT extends AbstractPostgresIT {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
 
     private JdbcTemplate jdbcTemplate;
 
@@ -168,6 +175,40 @@ class PostgresPersistenceIT extends AbstractPostgresIT {
                 "SELECT COUNT(*) FROM maintenance_rules WHERE vehicle_id IN (?, ?)",
                 Integer.class, first.getId(), second.getId());
         assertThat(count).isEqualTo(2);
+    }
+
+    @Test
+    void detectsConcurrentVehicleUpdatesWithOptimisticLocking() {
+        Vehicle vehicle = createVehicle(createUser());
+        EntityManager first = entityManagerFactory.createEntityManager();
+        EntityManager second = entityManagerFactory.createEntityManager();
+        try {
+            first.getTransaction().begin();
+            second.getTransaction().begin();
+
+            Vehicle firstCopy = first.find(Vehicle.class, vehicle.getId());
+            Vehicle secondCopy = second.find(Vehicle.class, vehicle.getId());
+            firstCopy.setNickname("Primero");
+            secondCopy.setNickname("Segundo");
+
+            first.getTransaction().commit();
+            assertThatThrownBy(() -> second.getTransaction().commit())
+                    .isInstanceOf(RollbackException.class)
+                    .hasCauseInstanceOf(OptimisticLockException.class);
+        } finally {
+            if (first.getTransaction().isActive()) {
+                first.getTransaction().rollback();
+            }
+            if (second.getTransaction().isActive()) {
+                second.getTransaction().rollback();
+            }
+            first.close();
+            second.close();
+        }
+
+        Vehicle reloaded = vehicleRepository.findById(vehicle.getId()).orElseThrow();
+        assertThat(reloaded.getNickname()).isEqualTo("Primero");
+        assertThat(reloaded.getVersion()).isEqualTo(1L);
     }
 
     @Test

@@ -44,6 +44,8 @@ export interface Vehicle {
   fuelType: FuelType;
   color?: string | null;
   photoData?: string | null;
+  version?: number;
+  updatedAt?: string;
   createdAt: string;
 }
 

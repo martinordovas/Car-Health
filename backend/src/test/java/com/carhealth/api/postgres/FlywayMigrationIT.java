@@ -52,9 +52,9 @@ class FlywayMigrationIT extends AbstractPostgresIT {
 
         assertThat(applied)
                 .extracting((MigrationInfo info) -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6", "7");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         assertThat(applied).allMatch(info -> info.getState() == MigrationState.SUCCESS);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("7");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("8");
         assertThat(flyway.info().pending()).isEmpty();
 
         // Falla si una migración ya aplicada se editó (checksum distinto) o si
@@ -73,6 +73,9 @@ class FlywayMigrationIT extends AbstractPostgresIT {
         assertThat(columnType("vehicles", "purchase_price")).isEqualTo("numeric(12,2)");
         assertThat(columnType("vehicle_photos", "data_url")).isEqualTo("character varying(1000000)");
         assertThat(columnExists("vehicles", "photo_data")).isFalse();
+        assertThat(columnType("vehicles", "updated_at")).isEqualTo("timestamp(6) with time zone");
+        assertThat(columnType("vehicles", "version")).isEqualTo("bigint");
+        assertThat(columnType("audit_log", "created_at")).isEqualTo("timestamp(6) with time zone");
         assertThat(columnType("users", "created_at")).isEqualTo("timestamp(6) with time zone");
         assertThat(columnType("refresh_tokens", "expires_at")).isEqualTo("timestamp(6) with time zone");
         assertThat(columnType("service_records", "service_date")).isEqualTo("date");
@@ -85,6 +88,8 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .contains("idx_service_rule_date", "idx_service_vehicle_order")
                 .doesNotContain("idx_service_vehicle_date");
         assertThat(indexesOf("maintenance_rules")).contains("uk_rules_vehicle_name_key");
+        assertThat(indexesOf("audit_log"))
+                .contains("idx_audit_entity", "idx_audit_user", "idx_audit_created");
         assertThat(indexesOf("auth_events"))
                 .contains("idx_auth_events_user", "idx_auth_events_created", "idx_auth_events_type");
         assertThat(indexesOf("refresh_tokens"))
@@ -163,14 +168,23 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .migrate();
 
         assertThat(upgrade.success).isTrue();
-        assertThat(upgrade.migrationsExecuted).isEqualTo(5);
-        assertThat(upgrade.targetSchemaVersion).isEqualTo("7");
+        assertThat(upgrade.migrationsExecuted).isEqualTo(6);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("8");
 
         // 3. Los datos siguen ahí y las columnas nuevas tienen sus valores por defecto.
         try (Connection connection = connect(database)) {
             assertThat(queryInt(connection, "SELECT token_version FROM users WHERE id = ?", userId)).isZero();
             assertThat(queryBoolean(connection, "SELECT email_verified FROM users WHERE id = ?", userId)).isFalse();
             assertThat(queryString(connection, "SELECT brand FROM vehicles WHERE id = ?", vehicleId)).isEqualTo("Seat");
+            assertThat(queryInt(connection, "SELECT version FROM vehicles WHERE id = ?", vehicleId)).isZero();
+            assertThat(queryString(connection, "SELECT updated_at::text FROM vehicles WHERE id = ?", vehicleId))
+                    .isNotBlank();
+            assertThat(tableExists(connection, "audit_log")).isTrue();
+            long auditId = insertReturningId(connection,
+                    "INSERT INTO audit_log (entity_type, entity_id, user_id, action, changed_fields) "
+                            + "VALUES (?, ?, ?, ?, ?) RETURNING id",
+                    "VEHICLE", vehicleId, userId, "CREATE", "{}");
+            assertThat(auditId).isPositive();
             assertThat(columnExists(connection, "vehicles", "photo_data")).isFalse();
             assertThat(queryString(connection,
                     "SELECT content_type FROM vehicle_photos WHERE vehicle_id = ?", vehicleId)).isEqualTo("image/png");

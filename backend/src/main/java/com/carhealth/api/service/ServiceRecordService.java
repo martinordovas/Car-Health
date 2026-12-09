@@ -14,8 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Objects;
+import java.util.Map;
 
 @Service
 public class ServiceRecordService {
@@ -23,13 +24,16 @@ public class ServiceRecordService {
     private final ServiceRecordRepository serviceRecordRepository;
     private final MaintenanceRuleRepository ruleRepository;
     private final VehicleService vehicleService;
+    private final AuditLogService auditLogService;
 
     public ServiceRecordService(ServiceRecordRepository serviceRecordRepository,
                                 MaintenanceRuleRepository ruleRepository,
-                                VehicleService vehicleService) {
+                                VehicleService vehicleService,
+                                AuditLogService auditLogService) {
         this.serviceRecordRepository = serviceRecordRepository;
         this.ruleRepository = ruleRepository;
         this.vehicleService = vehicleService;
+        this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
@@ -100,6 +104,8 @@ public class ServiceRecordService {
         if (request.odometer() > vehicle.getCurrentOdometer()) {
             vehicle.setCurrentOdometer(request.odometer());
         }
+        auditLogService.record("SERVICE_RECORD", record.getId(), userId,
+                AuditLogService.CREATE, serviceRecordSnapshot(record));
         return toDto(record);
     }
 
@@ -142,5 +148,21 @@ public class ServiceRecordService {
 
     private String trimToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private Map<String, Object> serviceRecordSnapshot(ServiceRecord record) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("date", record.getDate());
+        snapshot.put("odometer", record.getOdometer());
+        snapshot.put("category", record.getCategory() != null ? record.getCategory().name() : null);
+        snapshot.put("title", record.getTitle());
+        snapshot.put("ruleId", record.getRule() != null ? record.getRule().getId() : null);
+        snapshot.put("totalCost", record.getTotalCost());
+        snapshot.put("laborCost", record.getLaborCost());
+        snapshot.put("performedBy", record.getPerformedBy() != null ? record.getPerformedBy().name() : null);
+        snapshot.put("notes", record.getNotes());
+        snapshot.put("clientMutationId", record.getClientMutationId());
+        snapshot.put("partsCount", record.getParts().size());
+        return snapshot;
     }
 }

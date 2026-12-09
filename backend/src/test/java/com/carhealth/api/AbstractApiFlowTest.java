@@ -1,6 +1,8 @@
 package com.carhealth.api;
 
+import com.carhealth.api.domain.AuditLog;
 import com.carhealth.api.domain.User;
+import com.carhealth.api.repository.AuditLogRepository;
 import com.carhealth.api.repository.UserRepository;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
@@ -15,6 +17,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -27,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -48,6 +52,9 @@ public abstract class AbstractApiFlowTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private AuditLogRepository auditLogRepository;
 
     @Test
     void fullVehicleFuelAndMaintenanceFlow() throws Exception {
@@ -454,6 +461,41 @@ public abstract class AbstractApiFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].parts[0].quantity").value(1.01))
                 .andExpect(jsonPath("$[0].parts[0].lineTotal").value(10.10));
+    }
+
+    @Test
+    void recordsTheAuditTrailAndIncrementsTheOptimisticVersion() throws Exception {
+        String token = registerAndVerify("audit-" + UUID.randomUUID() + "@carhealth.test", "Auditoría");
+        long vehicleId = createVehicle(token, "Auditoría");
+
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(0));
+
+        mockMvc.perform(put("/api/v1/vehicles/{vehicleId}", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"brand":"Seat","model":"León","year":2021,"nickname":"Auditada",
+                                 "currentOdometer":10000,"fuelType":"GASOLINE_95"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.updatedAt").isNotEmpty());
+
+        List<AuditLog> logs = auditLogRepository
+                .findByEntityTypeAndEntityIdOrderByIdAsc("VEHICLE", vehicleId);
+        assertThat(logs).extracting(AuditLog::getAction).containsExactly("CREATE", "UPDATE");
+        assertThat(logs).allMatch(log -> log.getUserId() != null);
+        assertThat(logs.get(1).getChangedFields()).contains("nickname");
+
+        mockMvc.perform(delete("/api/v1/vehicles/{vehicleId}", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        logs = auditLogRepository.findByEntityTypeAndEntityIdOrderByIdAsc("VEHICLE", vehicleId);
+        assertThat(logs).extracting(AuditLog::getAction).containsExactly("CREATE", "UPDATE", "DELETE");
     }
 
     @Test
