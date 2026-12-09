@@ -148,6 +148,29 @@ class PostgresPersistenceIT extends AbstractPostgresIT {
     }
 
     @Test
+    void enforcesUniqueMaintenanceRuleNamesPerVehicle() {
+        Vehicle first = createVehicle(createUser());
+        Vehicle second = createVehicle(createUser());
+
+        jdbcTemplate.update("INSERT INTO maintenance_rules (vehicle_id, name, name_key) VALUES (?, ?, ?)",
+                first.getId(), "Aceite", "aceite");
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                        "INSERT INTO maintenance_rules (vehicle_id, name, name_key) VALUES (?, ?, ?)",
+                        first.getId(), "aceite", "aceite"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("uk_rules_vehicle_name_key");
+
+        jdbcTemplate.update("INSERT INTO maintenance_rules (vehicle_id, name, name_key) VALUES (?, ?, ?)",
+                second.getId(), "Aceite", "aceite");
+
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM maintenance_rules WHERE vehicle_id IN (?, ?)",
+                Integer.class, first.getId(), second.getId());
+        assertThat(count).isEqualTo(2);
+    }
+
+    @Test
     void enforcesServiceRecordCheckConstraints() {
         Vehicle vehicle = createVehicle(createUser());
 
@@ -195,8 +218,8 @@ class PostgresPersistenceIT extends AbstractPostgresIT {
         serviceRecord.addPart(part);
         serviceRecordRepository.saveAndFlush(serviceRecord);
 
-        jdbcTemplate.update("INSERT INTO maintenance_rules (vehicle_id, name) VALUES (?, ?)",
-                vehicle.getId(), "Aceite cada 15.000 km");
+        jdbcTemplate.update("INSERT INTO maintenance_rules (vehicle_id, name, name_key) VALUES (?, ?, ?)",
+                vehicle.getId(), "Aceite cada 15.000 km", "aceite cada 15.000 km");
 
         vehicleRepository.deleteById(vehicle.getId());
 

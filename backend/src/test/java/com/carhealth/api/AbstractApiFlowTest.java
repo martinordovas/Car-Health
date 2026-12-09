@@ -348,6 +348,34 @@ public abstract class AbstractApiFlowTest {
     }
 
     @Test
+    void rejectsDuplicatedMaintenanceRuleNamesPerVehicleButAllowsThemOnDifferentVehicles() throws Exception {
+        String token = registerAndVerify("rules-" + UUID.randomUUID() + "@carhealth.test", "Reglas");
+        long firstVehicle = createVehicle(token, "Primero");
+        long secondVehicle = createVehicle(token, "Segundo");
+
+        String ruleBody = """
+                {"name":"Filtro de combustible","category":"PREVENTIVE","intervalKm":30000,"intervalMonths":24}
+                """;
+        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/maintenance-rules", firstVehicle)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(ruleBody))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/maintenance-rules", firstVehicle)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(ruleBody.replace("Filtro de combustible", "FILTRO DE COMBUSTIBLE")))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/maintenance-rules", secondVehicle)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(ruleBody))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
     void rejectsDuplicatedEmailAndInvalidLogin() throws Exception {
         String email = "duplicate-" + UUID.randomUUID() + "@carhealth.test";
         String body = """
@@ -480,6 +508,18 @@ public abstract class AbstractApiFlowTest {
                                 """.formatted(email, code)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty());
+    }
+
+    private long createVehicle(String token, String nickname) throws Exception {
+        return ((Number) JsonPath.read(mockMvc.perform(post("/api/v1/vehicles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"brand":"Seat","model":"León","year":2021,"nickname":"%s",
+                                 "currentOdometer":10000,"fuelType":"GASOLINE_95"}
+                                """.formatted(nickname)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
     }
 
     private String registerAndVerify(String email, String displayName) throws Exception {

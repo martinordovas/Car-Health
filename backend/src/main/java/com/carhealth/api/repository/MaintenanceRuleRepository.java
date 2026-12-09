@@ -9,5 +9,7 @@ public interface MaintenanceRuleRepository extends JpaRepository<MaintenanceRule
 
     List<MaintenanceRule> findByVehicleIdOrderByIdAsc(Long vehicleId);
 
+    boolean existsByVehicleIdAndNameKey(Long vehicleId, String nameKey);
+
     void deleteByVehicleId(Long vehicleId);
 }

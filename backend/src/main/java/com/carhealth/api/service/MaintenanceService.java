@@ -53,6 +53,9 @@ public class MaintenanceService {
         rule.setBaselineOdometer(request.baselineOdometer() != null
                 ? request.baselineOdometer() : vehicle.getCurrentOdometer());
         rule.setBaselineDate(request.baselineDate() != null ? request.baselineDate() : LocalDate.now());
+        if (ruleRepository.existsByVehicleIdAndNameKey(vehicleId, rule.getNameKey())) {
+            throw ApiException.conflict("Ya existe una regla con ese nombre en este vehículo.");
+        }
         ruleRepository.save(rule);
         return toDto(rule, vehicle, null);
     }

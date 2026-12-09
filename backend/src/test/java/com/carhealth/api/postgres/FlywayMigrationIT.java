@@ -52,9 +52,9 @@ class FlywayMigrationIT extends AbstractPostgresIT {
 
         assertThat(applied)
                 .extracting((MigrationInfo info) -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4");
+                .containsExactly("1", "2", "3", "4", "5");
         assertThat(applied).allMatch(info -> info.getState() == MigrationState.SUCCESS);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("4");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("5");
         assertThat(flyway.info().pending()).isEmpty();
 
         // Falla si una migración ya aplicada se editó (checksum distinto) o si
@@ -80,7 +80,10 @@ class FlywayMigrationIT extends AbstractPostgresIT {
         assertThat(isIdentityColumn("fuel_logs", "id")).isTrue();
 
         assertThat(indexesOf("fuel_logs")).contains("idx_fuel_vehicle_date", "idx_fuel_vehicle_odo");
-        assertThat(indexesOf("service_records")).contains("idx_service_vehicle_date");
+        assertThat(indexesOf("service_records"))
+                .contains("idx_service_rule_date", "idx_service_vehicle_order")
+                .doesNotContain("idx_service_vehicle_date");
+        assertThat(indexesOf("maintenance_rules")).contains("uk_rules_vehicle_name_key");
         assertThat(indexesOf("auth_events"))
                 .contains("idx_auth_events_user", "idx_auth_events_created", "idx_auth_events_type");
         assertThat(indexesOf("refresh_tokens"))
@@ -117,6 +120,8 @@ class FlywayMigrationIT extends AbstractPostgresIT {
         long userId;
         long vehicleId;
         long fuelLogId;
+        long firstRuleId;
+        long duplicateRuleId;
         try (Connection connection = connect(database)) {
             userId = insertReturningId(connection,
                     "INSERT INTO users (email, password_hash, display_name) VALUES (?, ?, ?) RETURNING id",
@@ -130,6 +135,12 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                             + "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
                     vehicleId, Timestamp.valueOf(LocalDateTime.now().withNano(0)), 50000,
                     liters, new BigDecimal("1.550"), new BigDecimal("66.26"), "legacy-mutation");
+            firstRuleId = insertReturningId(connection,
+                    "INSERT INTO maintenance_rules (vehicle_id, name) VALUES (?, ?) RETURNING id",
+                    vehicleId, "Aceite");
+            duplicateRuleId = insertReturningId(connection,
+                    "INSERT INTO maintenance_rules (vehicle_id, name) VALUES (?, ?) RETURNING id",
+                    vehicleId, "aceite");
         }
 
         // 2. Migración a la última versión sobre esos datos.
@@ -140,8 +151,8 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .migrate();
 
         assertThat(upgrade.success).isTrue();
-        assertThat(upgrade.migrationsExecuted).isEqualTo(2);
-        assertThat(upgrade.targetSchemaVersion).isEqualTo("4");
+        assertThat(upgrade.migrationsExecuted).isEqualTo(3);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("5");
 
         // 3. Los datos siguen ahí y las columnas nuevas tienen sus valores por defecto.
         try (Connection connection = connect(database)) {
@@ -152,6 +163,16 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                     .isEqualTo(liters);
             assertThat(queryString(connection, "SELECT client_mutation_id FROM fuel_logs WHERE id = ?", fuelLogId))
                     .isEqualTo("legacy-mutation");
+
+            // V5 conserva las dos reglas duplicadas y renombra la segunda.
+            assertThat(queryInt(connection,
+                    "SELECT COUNT(*) FROM maintenance_rules WHERE vehicle_id = ?", vehicleId)).isEqualTo(2);
+            assertThat(queryString(connection, "SELECT name_key FROM maintenance_rules WHERE id = ?", firstRuleId))
+                    .isEqualTo("aceite");
+            assertThat(queryString(connection, "SELECT name FROM maintenance_rules WHERE id = ?", duplicateRuleId))
+                    .contains(" (" + duplicateRuleId + ")");
+            assertThat(queryString(connection, "SELECT name_key FROM maintenance_rules WHERE id = ?", duplicateRuleId))
+                    .startsWith("aceite (");
 
             // Tras V4 la misma clave de idempotencia puede repetirse en otro vehículo.
             long secondVehicleId = insertReturningId(connection,
