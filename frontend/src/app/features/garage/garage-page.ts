@@ -133,8 +133,16 @@ export class GaragePageComponent {
       }
       this.photoVehicleId = selected.id;
       this.store.get(selected.id).subscribe({
-        next: (vehicle) => this.selectedPhoto.set(vehicle.photoData ?? null),
-        error: () => this.selectedPhoto.set(null),
+        next: (vehicle) => {
+          if (this.photoVehicleId === selected.id) {
+            this.selectedPhoto.set(vehicle.photoData ?? null);
+          }
+        },
+        error: () => {
+          if (this.photoVehicleId === selected.id) {
+            this.selectedPhoto.set(null);
+          }
+        },
       });
     });
   }
