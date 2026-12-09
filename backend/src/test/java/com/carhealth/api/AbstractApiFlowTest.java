@@ -15,6 +15,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -260,11 +266,15 @@ public abstract class AbstractApiFlowTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenB))
                 .andExpect(status().isNotFound());
 
-        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleB)
+        // La misma clave de idempotencia en otro vehículo es válida: la
+        // unicidad es por vehículo, no global.
+        long secondFuelId = ((Number) JsonPath.read(mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleB)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenB)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(fuelBody.replace("10100", "20100")))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+        assertThat(secondFuelId).isNotEqualTo(fuelId);
 
         mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenA)
@@ -272,6 +282,69 @@ public abstract class AbstractApiFlowTest {
                         .content(fuelBody))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(fuelId));
+    }
+
+    @Test
+    void concurrentRetriesWithTheSameClientMutationIdReturnTheSameFuelLog() throws Exception {
+        String email = "concurrent-" + UUID.randomUUID() + "@carhealth.test";
+        String token = registerAndVerify(email, "Concurrente");
+
+        long vehicleId = ((Number) JsonPath.read(mockMvc.perform(post("/api/v1/vehicles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"brand":"Seat","model":"León","year":2021,"nickname":"Concurrente",
+                                 "currentOdometer":10000,"fuelType":"GASOLINE_95"}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+
+        String mutationId = "concurrent-" + UUID.randomUUID();
+        String fuelBody = """
+                {"date":"%s","odometer":10100,"liters":40.0,"pricePerLiter":1.600,
+                 "stationName":"Estación A","fullTank":true,"clientMutationId":"%s"}
+                """.formatted(LocalDateTime.now().minusDays(1).withNano(0), mutationId);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        Callable<MvcResult> request = () -> {
+            ready.countDown();
+            if (!start.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Los dos reintentos no llegaron a arrancar a la vez");
+            }
+            return mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleId)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(fuelBody))
+                    .andReturn();
+        };
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<MvcResult> first = executor.submit(request);
+            Future<MvcResult> second = executor.submit(request);
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            MvcResult firstResult = first.get(30, TimeUnit.SECONDS);
+            MvcResult secondResult = second.get(30, TimeUnit.SECONDS);
+
+            assertThat(firstResult.getResponse().getStatus()).isEqualTo(201);
+            assertThat(secondResult.getResponse().getStatus()).isEqualTo(201);
+
+            long firstId = ((Number) JsonPath.read(
+                    firstResult.getResponse().getContentAsString(), "$.id")).longValue();
+            long secondId = ((Number) JsonPath.read(
+                    secondResult.getResponse().getContentAsString(), "$.id")).longValue();
+            assertThat(secondId).isEqualTo(firstId);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
     }
 
     @Test

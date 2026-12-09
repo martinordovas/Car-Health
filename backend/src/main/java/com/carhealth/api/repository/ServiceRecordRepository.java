@@ -13,7 +13,7 @@ public interface ServiceRecordRepository extends JpaRepository<ServiceRecord, Lo
     List<ServiceRecord> findByVehicleIdOrderByDateDescOdometerDesc(Long vehicleId);
 
     @EntityGraph(attributePaths = {"parts", "rule"})
-    Optional<ServiceRecord> findByClientMutationId(String clientMutationId);
+    Optional<ServiceRecord> findByVehicleIdAndClientMutationId(Long vehicleId, String clientMutationId);
 
     @EntityGraph(attributePaths = {"rule"})
     List<ServiceRecord> findByVehicleIdOrderByDateAscOdometerAsc(Long vehicleId);

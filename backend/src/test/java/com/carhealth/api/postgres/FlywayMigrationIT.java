@@ -52,9 +52,9 @@ class FlywayMigrationIT extends AbstractPostgresIT {
 
         assertThat(applied)
                 .extracting((MigrationInfo info) -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3");
+                .containsExactly("1", "2", "3", "4");
         assertThat(applied).allMatch(info -> info.getState() == MigrationState.SUCCESS);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("3");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("4");
         assertThat(flyway.info().pending()).isEmpty();
 
         // Falla si una migración ya aplicada se editó (checksum distinto) o si
@@ -88,8 +88,11 @@ class FlywayMigrationIT extends AbstractPostgresIT {
 
         assertThat(constraintsOf("users")).contains("uk_users_email");
         assertThat(constraintsOf("service_records"))
-                .contains("ck_service_category", "ck_service_performed_by", "uk_service_client_mutation");
-        assertThat(constraintsOf("fuel_logs")).contains("uk_fuel_client_mutation");
+                .contains("ck_service_category", "ck_service_performed_by", "uk_service_vehicle_client_mutation")
+                .doesNotContain("uk_service_client_mutation");
+        assertThat(constraintsOf("fuel_logs"))
+                .contains("uk_fuel_vehicle_client_mutation")
+                .doesNotContain("uk_fuel_client_mutation");
 
         // Las FK tienen que borrar en cascada igual que asume la aplicación.
         assertThat(deleteRulesOf("fuel_logs")).containsExactly("CASCADE");
@@ -123,10 +126,10 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                             + "VALUES (?, ?, ?, ?, ?) RETURNING id",
                     userId, "Seat", "Ibiza", 2019, 50000);
             fuelLogId = insertReturningId(connection,
-                    "INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost) "
-                            + "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+                    "INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost, client_mutation_id) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
                     vehicleId, Timestamp.valueOf(LocalDateTime.now().withNano(0)), 50000,
-                    liters, new BigDecimal("1.550"), new BigDecimal("66.26"));
+                    liters, new BigDecimal("1.550"), new BigDecimal("66.26"), "legacy-mutation");
         }
 
         // 2. Migración a la última versión sobre esos datos.
@@ -137,8 +140,8 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .migrate();
 
         assertThat(upgrade.success).isTrue();
-        assertThat(upgrade.migrationsExecuted).isEqualTo(1);
-        assertThat(upgrade.targetSchemaVersion).isEqualTo("3");
+        assertThat(upgrade.migrationsExecuted).isEqualTo(2);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("4");
 
         // 3. Los datos siguen ahí y las columnas nuevas tienen sus valores por defecto.
         try (Connection connection = connect(database)) {
@@ -147,6 +150,21 @@ class FlywayMigrationIT extends AbstractPostgresIT {
             assertThat(queryString(connection, "SELECT brand FROM vehicles WHERE id = ?", vehicleId)).isEqualTo("Seat");
             assertThat(queryBigDecimal(connection, "SELECT liters FROM fuel_logs WHERE id = ?", fuelLogId))
                     .isEqualTo(liters);
+            assertThat(queryString(connection, "SELECT client_mutation_id FROM fuel_logs WHERE id = ?", fuelLogId))
+                    .isEqualTo("legacy-mutation");
+
+            // Tras V4 la misma clave de idempotencia puede repetirse en otro vehículo.
+            long secondVehicleId = insertReturningId(connection,
+                    "INSERT INTO vehicles (user_id, brand, model, model_year, current_odometer) "
+                            + "VALUES (?, ?, ?, ?, ?) RETURNING id",
+                    userId, "Toyota", "Corolla", 2020, 30000);
+            long secondFuelLogId = insertReturningId(connection,
+                    "INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost, client_mutation_id) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                    secondVehicleId, Timestamp.valueOf(LocalDateTime.now().withNano(0)), 30000,
+                    new BigDecimal("35.000"), new BigDecimal("1.600"), new BigDecimal("56.00"),
+                    "legacy-mutation");
+            assertThat(secondFuelLogId).isPositive();
 
             assertThat(tableExists(connection, "refresh_tokens")).isTrue();
             assertThat(tableExists(connection, "password_reset_tokens")).isTrue();

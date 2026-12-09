@@ -73,6 +73,17 @@ public class VehicleService {
                 .orElseThrow(() -> ApiException.notFound("Vehículo no encontrado."));
     }
 
+    /**
+     * Igual que {@link #requireVehicle(Long, Long)} pero adquiere un bloqueo
+     * pesimista sobre la fila. El bloqueo se mantiene hasta que confirma la
+     * transacción del servicio que lo llama (repostajes o intervenciones).
+     */
+    @Transactional
+    public Vehicle requireVehicleForUpdate(Long vehicleId, Long userId) {
+        return vehicleRepository.findByIdAndUserIdForUpdate(vehicleId, userId)
+                .orElseThrow(() -> ApiException.notFound("Vehículo no encontrado."));
+    }
+
     public VehicleDtos.VehicleDto toDto(Vehicle vehicle) {
         String name = vehicle.getNickname() != null && !vehicle.getNickname().isBlank()
                 ? vehicle.getNickname().trim()

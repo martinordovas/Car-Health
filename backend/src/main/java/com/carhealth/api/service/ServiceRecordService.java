@@ -42,14 +42,15 @@ public class ServiceRecordService {
 
     @Transactional
     public ServiceDtos.ServiceRecordDto create(Long vehicleId, Long userId, ServiceDtos.ServiceRecordRequest request) {
-        Vehicle vehicle = vehicleService.requireVehicle(vehicleId, userId);
+        String clientMutationId = trimToNull(request.clientMutationId());
+        // Bloquea el vehículo para serializar reintentos concurrentes con la
+        // misma clave de idempotencia antes de comprobar si ya existe.
+        Vehicle vehicle = vehicleService.requireVehicleForUpdate(vehicleId, userId);
 
-        if (request.clientMutationId() != null && !request.clientMutationId().isBlank()) {
-            var existing = serviceRecordRepository.findByClientMutationId(request.clientMutationId());
+        if (clientMutationId != null) {
+            var existing = serviceRecordRepository
+                    .findByVehicleIdAndClientMutationId(vehicleId, clientMutationId);
             if (existing.isPresent()) {
-                if (!existing.get().getVehicle().getId().equals(vehicleId)) {
-                    throw ApiException.notFound("Intervención no encontrada.");
-                }
                 return toDto(existing.get());
             }
         }
@@ -74,7 +75,7 @@ public class ServiceRecordService {
         record.setPerformedBy(request.performedBy());
         record.setNotes(trimToNull(request.notes()));
         record.setInvoiceFilePath(trimToNull(request.invoiceFilePath()));
-        record.setClientMutationId(trimToNull(request.clientMutationId()));
+        record.setClientMutationId(clientMutationId);
 
         BigDecimal labor = request.laborCost() != null ? request.laborCost().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2);
         record.setLaborCost(labor);

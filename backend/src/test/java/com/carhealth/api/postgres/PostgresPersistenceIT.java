@@ -129,7 +129,22 @@ class PostgresPersistenceIT extends AbstractPostgresIT {
 
         assertThatThrownBy(() -> insertFuelLog(vehicle.getId(), clientMutationId))
                 .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("uk_fuel_client_mutation");
+                .hasMessageContaining("uk_fuel_vehicle_client_mutation");
+    }
+
+    @Test
+    void allowsTheSameClientMutationIdOnDifferentVehicles() {
+        Vehicle first = createVehicle(createUser());
+        Vehicle second = createVehicle(createUser());
+        String clientMutationId = "pg-shared-" + UUID.randomUUID();
+
+        insertFuelLog(first.getId(), clientMutationId);
+        insertFuelLog(second.getId(), clientMutationId);
+
+        assertThat(fuelLogRepository.findByVehicleIdAndClientMutationId(first.getId(), clientMutationId))
+                .isPresent();
+        assertThat(fuelLogRepository.findByVehicleIdAndClientMutationId(second.getId(), clientMutationId))
+                .isPresent();
     }
 
     @Test

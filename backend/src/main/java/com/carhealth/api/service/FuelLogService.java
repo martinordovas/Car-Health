@@ -41,14 +41,15 @@ public class FuelLogService {
 
     @Transactional
     public FuelDtos.FuelLogDto create(Long vehicleId, Long userId, FuelDtos.FuelLogRequest request) {
-        Vehicle vehicle = vehicleService.requireVehicle(vehicleId, userId);
+        String clientMutationId = trimToNull(request.clientMutationId());
+        // Bloquea el vehículo para serializar reintentos concurrentes con la
+        // misma clave de idempotencia antes de comprobar si ya existe.
+        Vehicle vehicle = vehicleService.requireVehicleForUpdate(vehicleId, userId);
 
-        if (request.clientMutationId() != null && !request.clientMutationId().isBlank()) {
-            Optional<FuelLog> existing = fuelLogRepository.findByClientMutationId(request.clientMutationId());
+        if (clientMutationId != null) {
+            Optional<FuelLog> existing = fuelLogRepository
+                    .findByVehicleIdAndClientMutationId(vehicleId, clientMutationId);
             if (existing.isPresent()) {
-                if (!existing.get().getVehicle().getId().equals(vehicleId)) {
-                    throw ApiException.notFound("Repostaje no encontrado.");
-                }
                 return toDto(existing.get());
             }
         }
@@ -89,7 +90,7 @@ public class FuelLogService {
         log.setStationLocation(trimToNull(request.stationLocation()));
         log.setFullTank(fullTank);
         log.setBoardComputerAvg(request.boardComputerAvg());
-        log.setClientMutationId(trimToNull(request.clientMutationId()));
+        log.setClientMutationId(clientMutationId);
 
         applySavings(log, previousLogs, liters, price);
         log.setComputedConsumption(computeConsumption(previousLogs, request.odometer(), liters, fullTank));
