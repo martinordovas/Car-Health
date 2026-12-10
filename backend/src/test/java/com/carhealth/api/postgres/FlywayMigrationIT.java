@@ -52,9 +52,9 @@ class FlywayMigrationIT extends AbstractPostgresIT {
 
         assertThat(applied)
                 .extracting((MigrationInfo info) -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         assertThat(applied).allMatch(info -> info.getState() == MigrationState.SUCCESS);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("3");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("8");
         assertThat(flyway.info().pending()).isEmpty();
 
         // Falla si una migración ya aplicada se editó (checksum distinto) o si
@@ -71,7 +71,11 @@ class FlywayMigrationIT extends AbstractPostgresIT {
         assertThat(columnType("fuel_logs", "total_cost")).isEqualTo("numeric(10,2)");
         assertThat(columnType("fuel_logs", "board_computer_avg")).isEqualTo("numeric(5,2)");
         assertThat(columnType("vehicles", "purchase_price")).isEqualTo("numeric(12,2)");
-        assertThat(columnType("vehicles", "photo_data")).isEqualTo("character varying(1000000)");
+        assertThat(columnType("vehicle_photos", "data_url")).isEqualTo("character varying(1000000)");
+        assertThat(columnExists("vehicles", "photo_data")).isFalse();
+        assertThat(columnType("vehicles", "updated_at")).isEqualTo("timestamp(6) with time zone");
+        assertThat(columnType("vehicles", "version")).isEqualTo("bigint");
+        assertThat(columnType("audit_log", "created_at")).isEqualTo("timestamp(6) with time zone");
         assertThat(columnType("users", "created_at")).isEqualTo("timestamp(6) with time zone");
         assertThat(columnType("refresh_tokens", "expires_at")).isEqualTo("timestamp(6) with time zone");
         assertThat(columnType("service_records", "service_date")).isEqualTo("date");
@@ -80,21 +84,39 @@ class FlywayMigrationIT extends AbstractPostgresIT {
         assertThat(isIdentityColumn("fuel_logs", "id")).isTrue();
 
         assertThat(indexesOf("fuel_logs")).contains("idx_fuel_vehicle_date", "idx_fuel_vehicle_odo");
-        assertThat(indexesOf("service_records")).contains("idx_service_vehicle_date");
+        assertThat(indexesOf("service_records"))
+                .contains("idx_service_rule_date", "idx_service_vehicle_order")
+                .doesNotContain("idx_service_vehicle_date");
+        assertThat(indexesOf("maintenance_rules")).contains("uk_rules_vehicle_name_key");
+        assertThat(indexesOf("audit_log"))
+                .contains("idx_audit_entity", "idx_audit_user", "idx_audit_created");
         assertThat(indexesOf("auth_events"))
                 .contains("idx_auth_events_user", "idx_auth_events_created", "idx_auth_events_type");
         assertThat(indexesOf("refresh_tokens"))
                 .contains("idx_refresh_user", "idx_refresh_family", "idx_refresh_expires");
 
         assertThat(constraintsOf("users")).contains("uk_users_email");
+        assertThat(constraintsOf("vehicles"))
+                .contains("ck_vehicles_current_odometer", "ck_vehicles_purchase_price");
         assertThat(constraintsOf("service_records"))
-                .contains("ck_service_category", "ck_service_performed_by", "uk_service_client_mutation");
-        assertThat(constraintsOf("fuel_logs")).contains("uk_fuel_client_mutation");
+                .contains("ck_service_category", "ck_service_performed_by",
+                        "ck_service_odometer", "ck_service_total", "ck_service_labor",
+                        "uk_service_vehicle_client_mutation")
+                .doesNotContain("uk_service_client_mutation");
+        assertThat(constraintsOf("fuel_logs"))
+                .contains("uk_fuel_vehicle_client_mutation", "ck_fuel_odometer", "ck_fuel_liters",
+                        "ck_fuel_price", "ck_fuel_total", "ck_fuel_board_avg")
+                .doesNotContain("uk_fuel_client_mutation");
+        assertThat(constraintsOf("maintenance_rules"))
+                .contains("ck_rules_interval_km", "ck_rules_interval_months", "ck_rules_baseline_odometer");
+        assertThat(constraintsOf("part_items"))
+                .contains("ck_part_quantity", "ck_part_unit_price");
 
         // Las FK tienen que borrar en cascada igual que asume la aplicación.
         assertThat(deleteRulesOf("fuel_logs")).containsExactly("CASCADE");
         assertThat(deleteRulesOf("service_records")).contains("CASCADE");
         assertThat(deleteRulesOf("part_items")).containsExactly("CASCADE");
+        assertThat(deleteRulesOf("vehicle_photos")).containsExactly("CASCADE");
     }
 
     @Test
@@ -111,22 +133,31 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .migrate();
 
         BigDecimal liters = new BigDecimal("42.750");
+        String legacyPhoto = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
         long userId;
         long vehicleId;
         long fuelLogId;
+        long firstRuleId;
+        long duplicateRuleId;
         try (Connection connection = connect(database)) {
             userId = insertReturningId(connection,
                     "INSERT INTO users (email, password_hash, display_name) VALUES (?, ?, ?) RETURNING id",
                     "legacy-" + UUID.randomUUID() + "@carhealth.test", "{noop}legacy", "Usuario heredado");
             vehicleId = insertReturningId(connection,
-                    "INSERT INTO vehicles (user_id, brand, model, model_year, current_odometer) "
-                            + "VALUES (?, ?, ?, ?, ?) RETURNING id",
-                    userId, "Seat", "Ibiza", 2019, 50000);
-            fuelLogId = insertReturningId(connection,
-                    "INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost) "
+                    "INSERT INTO vehicles (user_id, brand, model, model_year, current_odometer, photo_data) "
                             + "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+                    userId, "Seat", "Ibiza", 2019, 50000, legacyPhoto);
+            fuelLogId = insertReturningId(connection,
+                    "INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost, client_mutation_id) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
                     vehicleId, Timestamp.valueOf(LocalDateTime.now().withNano(0)), 50000,
-                    liters, new BigDecimal("1.550"), new BigDecimal("66.26"));
+                    liters, new BigDecimal("1.550"), new BigDecimal("66.26"), "legacy-mutation");
+            firstRuleId = insertReturningId(connection,
+                    "INSERT INTO maintenance_rules (vehicle_id, name) VALUES (?, ?) RETURNING id",
+                    vehicleId, "Aceite");
+            duplicateRuleId = insertReturningId(connection,
+                    "INSERT INTO maintenance_rules (vehicle_id, name) VALUES (?, ?) RETURNING id",
+                    vehicleId, "aceite");
         }
 
         // 2. Migración a la última versión sobre esos datos.
@@ -137,16 +168,55 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .migrate();
 
         assertThat(upgrade.success).isTrue();
-        assertThat(upgrade.migrationsExecuted).isEqualTo(1);
-        assertThat(upgrade.targetSchemaVersion).isEqualTo("3");
+        assertThat(upgrade.migrationsExecuted).isEqualTo(6);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("8");
 
         // 3. Los datos siguen ahí y las columnas nuevas tienen sus valores por defecto.
         try (Connection connection = connect(database)) {
             assertThat(queryInt(connection, "SELECT token_version FROM users WHERE id = ?", userId)).isZero();
             assertThat(queryBoolean(connection, "SELECT email_verified FROM users WHERE id = ?", userId)).isFalse();
             assertThat(queryString(connection, "SELECT brand FROM vehicles WHERE id = ?", vehicleId)).isEqualTo("Seat");
+            assertThat(queryInt(connection, "SELECT version FROM vehicles WHERE id = ?", vehicleId)).isZero();
+            assertThat(queryString(connection, "SELECT updated_at::text FROM vehicles WHERE id = ?", vehicleId))
+                    .isNotBlank();
+            assertThat(tableExists(connection, "audit_log")).isTrue();
+            long auditId = insertReturningId(connection,
+                    "INSERT INTO audit_log (entity_type, entity_id, user_id, action, changed_fields) "
+                            + "VALUES (?, ?, ?, ?, ?) RETURNING id",
+                    "VEHICLE", vehicleId, userId, "CREATE", "{}");
+            assertThat(auditId).isPositive();
+            assertThat(columnExists(connection, "vehicles", "photo_data")).isFalse();
+            assertThat(queryString(connection,
+                    "SELECT content_type FROM vehicle_photos WHERE vehicle_id = ?", vehicleId)).isEqualTo("image/png");
+            assertThat(queryString(connection,
+                    "SELECT data_url FROM vehicle_photos WHERE vehicle_id = ?", vehicleId)).isEqualTo(legacyPhoto);
             assertThat(queryBigDecimal(connection, "SELECT liters FROM fuel_logs WHERE id = ?", fuelLogId))
                     .isEqualTo(liters);
+            assertThat(queryString(connection, "SELECT client_mutation_id FROM fuel_logs WHERE id = ?", fuelLogId))
+                    .isEqualTo("legacy-mutation");
+
+            // V5 conserva las dos reglas duplicadas y renombra la segunda.
+            assertThat(queryInt(connection,
+                    "SELECT COUNT(*) FROM maintenance_rules WHERE vehicle_id = ?", vehicleId)).isEqualTo(2);
+            assertThat(queryString(connection, "SELECT name_key FROM maintenance_rules WHERE id = ?", firstRuleId))
+                    .isEqualTo("aceite");
+            assertThat(queryString(connection, "SELECT name FROM maintenance_rules WHERE id = ?", duplicateRuleId))
+                    .contains(" (" + duplicateRuleId + ")");
+            assertThat(queryString(connection, "SELECT name_key FROM maintenance_rules WHERE id = ?", duplicateRuleId))
+                    .startsWith("aceite (");
+
+            // Tras V4 la misma clave de idempotencia puede repetirse en otro vehículo.
+            long secondVehicleId = insertReturningId(connection,
+                    "INSERT INTO vehicles (user_id, brand, model, model_year, current_odometer) "
+                            + "VALUES (?, ?, ?, ?, ?) RETURNING id",
+                    userId, "Toyota", "Corolla", 2020, 30000);
+            long secondFuelLogId = insertReturningId(connection,
+                    "INSERT INTO fuel_logs (vehicle_id, fuel_date, odometer, liters, price_per_liter, total_cost, client_mutation_id) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                    secondVehicleId, Timestamp.valueOf(LocalDateTime.now().withNano(0)), 30000,
+                    new BigDecimal("35.000"), new BigDecimal("1.600"), new BigDecimal("56.00"),
+                    "legacy-mutation");
+            assertThat(secondFuelLogId).isPositive();
 
             assertThat(tableExists(connection, "refresh_tokens")).isTrue();
             assertThat(tableExists(connection, "password_reset_tokens")).isTrue();
@@ -170,6 +240,16 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                   AND relation.relname = ?
                   AND attribute.attname = ?
                 """, String.class, table, column);
+    }
+
+    private boolean columnExists(String table, String column) {
+        Boolean exists = jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
+                )
+                """, Boolean.class, table, column);
+        return Boolean.TRUE.equals(exists);
     }
 
     private boolean isIdentityColumn(String table, String column) {
@@ -275,6 +355,22 @@ class FlywayMigrationIT extends AbstractPostgresIT {
             try (ResultSet resultSet = statement.executeQuery()) {
                 assertThat(resultSet.next()).isTrue();
                 return resultSet.getBigDecimal(1);
+            }
+        }
+    }
+
+    private boolean columnExists(Connection connection, String table, String column) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
+                )
+                """)) {
+            statement.setString(1, table);
+            statement.setString(2, column);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                assertThat(resultSet.next()).isTrue();
+                return resultSet.getBoolean(1);
             }
         }
     }

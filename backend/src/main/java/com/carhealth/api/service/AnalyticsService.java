@@ -61,7 +61,7 @@ public class AnalyticsService {
         List<MaintenanceDtos.RuleDto> upcoming = maintenanceService.upcoming(vehicle, 4);
 
         return new VehicleDtos.DashboardDto(
-                vehicleService.toDto(vehicle),
+                vehicleService.toDto(vehicle, false),
                 buildKpis(vehicle, fuelLogs, services),
                 upcoming,
                 recentActivity(fuelLogs, services));

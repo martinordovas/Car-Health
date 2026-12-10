@@ -16,5 +16,5 @@ public interface FuelLogRepository extends JpaRepository<FuelLog, Long> {
 
     Optional<FuelLog> findFirstByVehicleIdOrderByDateDescOdometerDesc(Long vehicleId);
 
-    Optional<FuelLog> findByClientMutationId(String clientMutationId);
+    Optional<FuelLog> findByVehicleIdAndClientMutationId(Long vehicleId, String clientMutationId);
 }

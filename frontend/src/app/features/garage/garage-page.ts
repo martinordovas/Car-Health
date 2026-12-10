@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { finalize } from 'rxjs';
@@ -56,6 +56,8 @@ export class GaragePageComponent {
 
   readonly modalOpen = signal(false);
   readonly editing = signal<Vehicle | null>(null);
+  readonly selectedPhoto = signal<string | null>(null);
+  private photoVehicleId: number | null = null;
   readonly saving = signal(false);
   readonly formError = signal<string | null>(null);
   readonly downloading = signal<number | null>(null);
@@ -116,6 +118,35 @@ export class GaragePageComponent {
   readonly otherVehicles = computed(() => this.store.vehicles());
   readonly queueItems = computed(() => this.queue.visibleMutations());
 
+  constructor() {
+    // El listado no incluye la foto completa; se carga solo la del vehículo
+    // seleccionado bajo demanda.
+    effect(() => {
+      const selected = this.store.selected();
+      if (!selected) {
+        this.photoVehicleId = null;
+        this.selectedPhoto.set(null);
+        return;
+      }
+      if (this.photoVehicleId === selected.id) {
+        return;
+      }
+      this.photoVehicleId = selected.id;
+      this.store.get(selected.id).subscribe({
+        next: (vehicle) => {
+          if (this.photoVehicleId === selected.id) {
+            this.selectedPhoto.set(vehicle.photoData ?? null);
+          }
+        },
+        error: () => {
+          if (this.photoVehicleId === selected.id) {
+            this.selectedPhoto.set(null);
+          }
+        },
+      });
+    });
+  }
+
   openAdd(): void {
     this.editing.set(null);
     this.formError.set(null);
@@ -139,6 +170,14 @@ export class GaragePageComponent {
   }
 
   openEdit(vehicle: Vehicle): void {
+    // El listado no trae la foto; se pide el detalle para no borrarla al guardar.
+    this.store.get(vehicle.id).subscribe({
+      next: (detail) => this.showEdit(detail),
+      error: () => this.showEdit({ ...vehicle, photoData: this.selectedPhoto() }),
+    });
+  }
+
+  private showEdit(vehicle: Vehicle): void {
     this.editing.set(vehicle);
     this.formError.set(null);
     this.photoError.set(null);
@@ -199,6 +238,8 @@ export class GaragePageComponent {
     request.pipe(finalize(() => this.saving.set(false))).subscribe({
       next: (vehicle) => {
         this.modalOpen.set(false);
+        this.photoVehicleId = vehicle.id;
+        this.selectedPhoto.set(vehicle.photoData ?? null);
         this.toast.success(
           editing
             ? this.i18n.t('garage.toastUpdated')

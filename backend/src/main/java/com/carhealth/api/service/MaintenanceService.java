@@ -14,7 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class MaintenanceService {
@@ -22,13 +24,16 @@ public class MaintenanceService {
     private final MaintenanceRuleRepository ruleRepository;
     private final ServiceRecordRepository serviceRecordRepository;
     private final VehicleService vehicleService;
+    private final AuditLogService auditLogService;
 
     public MaintenanceService(MaintenanceRuleRepository ruleRepository,
                               ServiceRecordRepository serviceRecordRepository,
-                              VehicleService vehicleService) {
+                              VehicleService vehicleService,
+                              AuditLogService auditLogService) {
         this.ruleRepository = ruleRepository;
         this.serviceRecordRepository = serviceRecordRepository;
         this.vehicleService = vehicleService;
+        this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
@@ -53,7 +58,12 @@ public class MaintenanceService {
         rule.setBaselineOdometer(request.baselineOdometer() != null
                 ? request.baselineOdometer() : vehicle.getCurrentOdometer());
         rule.setBaselineDate(request.baselineDate() != null ? request.baselineDate() : LocalDate.now());
+        if (ruleRepository.existsByVehicleIdAndNameKey(vehicleId, rule.getNameKey())) {
+            throw ApiException.conflict("Ya existe una regla con ese nombre en este vehículo.");
+        }
         ruleRepository.save(rule);
+        auditLogService.record("MAINTENANCE_RULE", rule.getId(), userId,
+                AuditLogService.CREATE, ruleSnapshot(rule));
         return toDto(rule, vehicle, null);
     }
 
@@ -63,7 +73,10 @@ public class MaintenanceService {
         MaintenanceRule rule = ruleRepository.findById(ruleId)
                 .filter(candidate -> candidate.getVehicle().getId().equals(vehicleId))
                 .orElseThrow(() -> ApiException.notFound("Regla de mantenimiento no encontrada."));
+        Map<String, Object> snapshot = ruleSnapshot(rule);
         ruleRepository.delete(rule);
+        auditLogService.record("MAINTENANCE_RULE", ruleId, userId,
+                AuditLogService.DELETE, snapshot);
     }
 
     @Transactional(readOnly = true)
@@ -126,6 +139,18 @@ public class MaintenanceService {
         }
         boolean soon = (remainingKm != null && remainingKm <= 1_000) || (remainingDays != null && remainingDays <= 30);
         return soon ? MaintenanceDtos.Status.DUE_SOON : MaintenanceDtos.Status.OK;
+    }
+
+    private Map<String, Object> ruleSnapshot(MaintenanceRule rule) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("vehicleId", rule.getVehicle() != null ? rule.getVehicle().getId() : null);
+        snapshot.put("name", rule.getName());
+        snapshot.put("category", rule.getCategory() != null ? rule.getCategory().name() : null);
+        snapshot.put("intervalKm", rule.getIntervalKm());
+        snapshot.put("intervalMonths", rule.getIntervalMonths());
+        snapshot.put("baselineOdometer", rule.getBaselineOdometer());
+        snapshot.put("baselineDate", rule.getBaselineDate());
+        return snapshot;
     }
 
     private int statusRank(MaintenanceDtos.Status status) {

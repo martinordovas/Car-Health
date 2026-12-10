@@ -12,8 +12,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -25,10 +27,14 @@ public class FuelLogService {
 
     private final FuelLogRepository fuelLogRepository;
     private final VehicleService vehicleService;
+    private final AuditLogService auditLogService;
 
-    public FuelLogService(FuelLogRepository fuelLogRepository, VehicleService vehicleService) {
+    public FuelLogService(FuelLogRepository fuelLogRepository,
+                          VehicleService vehicleService,
+                          AuditLogService auditLogService) {
         this.fuelLogRepository = fuelLogRepository;
         this.vehicleService = vehicleService;
+        this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
@@ -41,14 +47,15 @@ public class FuelLogService {
 
     @Transactional
     public FuelDtos.FuelLogDto create(Long vehicleId, Long userId, FuelDtos.FuelLogRequest request) {
-        Vehicle vehicle = vehicleService.requireVehicle(vehicleId, userId);
+        String clientMutationId = trimToNull(request.clientMutationId());
+        // Bloquea el vehículo para serializar reintentos concurrentes con la
+        // misma clave de idempotencia antes de comprobar si ya existe.
+        Vehicle vehicle = vehicleService.requireVehicleForUpdate(vehicleId, userId);
 
-        if (request.clientMutationId() != null && !request.clientMutationId().isBlank()) {
-            Optional<FuelLog> existing = fuelLogRepository.findByClientMutationId(request.clientMutationId());
+        if (clientMutationId != null) {
+            Optional<FuelLog> existing = fuelLogRepository
+                    .findByVehicleIdAndClientMutationId(vehicleId, clientMutationId);
             if (existing.isPresent()) {
-                if (!existing.get().getVehicle().getId().equals(vehicleId)) {
-                    throw ApiException.notFound("Repostaje no encontrado.");
-                }
                 return toDto(existing.get());
             }
         }
@@ -89,7 +96,7 @@ public class FuelLogService {
         log.setStationLocation(trimToNull(request.stationLocation()));
         log.setFullTank(fullTank);
         log.setBoardComputerAvg(request.boardComputerAvg());
-        log.setClientMutationId(trimToNull(request.clientMutationId()));
+        log.setClientMutationId(clientMutationId);
 
         applySavings(log, previousLogs, liters, price);
         log.setComputedConsumption(computeConsumption(previousLogs, request.odometer(), liters, fullTank));
@@ -98,6 +105,7 @@ public class FuelLogService {
         if (request.odometer() > vehicle.getCurrentOdometer()) {
             vehicle.setCurrentOdometer(request.odometer());
         }
+        auditLogService.record("FUEL_LOG", log.getId(), userId, AuditLogService.CREATE, fuelLogSnapshot(log));
         return toDto(log);
     }
 
@@ -258,5 +266,22 @@ public class FuelLogService {
 
     private String trimToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private Map<String, Object> fuelLogSnapshot(FuelLog log) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("vehicleId", log.getVehicle() != null ? log.getVehicle().getId() : null);
+        snapshot.put("date", log.getDate());
+        snapshot.put("odometer", log.getOdometer());
+        snapshot.put("liters", log.getLiters());
+        snapshot.put("pricePerLiter", log.getPricePerLiter());
+        snapshot.put("totalCost", log.getTotalCost());
+        snapshot.put("stationName", log.getStationName());
+        snapshot.put("stationLocation", log.getStationLocation());
+        snapshot.put("fullTank", log.isFullTank());
+        snapshot.put("boardComputerAvg", log.getBoardComputerAvg());
+        snapshot.put("computedConsumption", log.getComputedConsumption());
+        snapshot.put("clientMutationId", log.getClientMutationId());
+        return snapshot;
     }
 }

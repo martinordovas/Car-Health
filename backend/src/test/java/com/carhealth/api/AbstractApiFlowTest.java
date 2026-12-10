@@ -1,6 +1,8 @@
 package com.carhealth.api;
 
+import com.carhealth.api.domain.AuditLog;
 import com.carhealth.api.domain.User;
+import com.carhealth.api.repository.AuditLogRepository;
 import com.carhealth.api.repository.UserRepository;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
@@ -14,12 +16,21 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -41,6 +52,9 @@ public abstract class AbstractApiFlowTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private AuditLogRepository auditLogRepository;
 
     @Test
     void fullVehicleFuelAndMaintenanceFlow() throws Exception {
@@ -260,11 +274,15 @@ public abstract class AbstractApiFlowTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenB))
                 .andExpect(status().isNotFound());
 
-        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleB)
+        // La misma clave de idempotencia en otro vehículo es válida: la
+        // unicidad es por vehículo, no global.
+        long secondFuelId = ((Number) JsonPath.read(mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleB)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenB)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(fuelBody.replace("10100", "20100")))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+        assertThat(secondFuelId).isNotEqualTo(fuelId);
 
         mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenA)
@@ -272,6 +290,217 @@ public abstract class AbstractApiFlowTest {
                         .content(fuelBody))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(fuelId));
+    }
+
+    @Test
+    void concurrentRetriesWithTheSameClientMutationIdReturnTheSameFuelLog() throws Exception {
+        String email = "concurrent-" + UUID.randomUUID() + "@carhealth.test";
+        String token = registerAndVerify(email, "Concurrente");
+
+        long vehicleId = ((Number) JsonPath.read(mockMvc.perform(post("/api/v1/vehicles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"brand":"Seat","model":"León","year":2021,"nickname":"Concurrente",
+                                 "currentOdometer":10000,"fuelType":"GASOLINE_95"}
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+
+        String mutationId = "concurrent-" + UUID.randomUUID();
+        String fuelBody = """
+                {"date":"%s","odometer":10100,"liters":40.0,"pricePerLiter":1.600,
+                 "stationName":"Estación A","fullTank":true,"clientMutationId":"%s"}
+                """.formatted(LocalDateTime.now().minusDays(1).withNano(0), mutationId);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        Callable<MvcResult> request = () -> {
+            ready.countDown();
+            if (!start.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Los dos reintentos no llegaron a arrancar a la vez");
+            }
+            return mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleId)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(fuelBody))
+                    .andReturn();
+        };
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<MvcResult> first = executor.submit(request);
+            Future<MvcResult> second = executor.submit(request);
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            MvcResult firstResult = first.get(30, TimeUnit.SECONDS);
+            MvcResult secondResult = second.get(30, TimeUnit.SECONDS);
+
+            assertThat(firstResult.getResponse().getStatus()).isEqualTo(201);
+            assertThat(secondResult.getResponse().getStatus()).isEqualTo(201);
+
+            long firstId = ((Number) JsonPath.read(
+                    firstResult.getResponse().getContentAsString(), "$.id")).longValue();
+            long secondId = ((Number) JsonPath.read(
+                    secondResult.getResponse().getContentAsString(), "$.id")).longValue();
+            assertThat(secondId).isEqualTo(firstId);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void rejectsDuplicatedMaintenanceRuleNamesPerVehicleButAllowsThemOnDifferentVehicles() throws Exception {
+        String token = registerAndVerify("rules-" + UUID.randomUUID() + "@carhealth.test", "Reglas");
+        long firstVehicle = createVehicle(token, "Primero");
+        long secondVehicle = createVehicle(token, "Segundo");
+
+        String ruleBody = """
+                {"name":"Filtro de combustible","category":"PREVENTIVE","intervalKm":30000,"intervalMonths":24}
+                """;
+        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/maintenance-rules", firstVehicle)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(ruleBody))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/maintenance-rules", firstVehicle)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(ruleBody.replace("Filtro de combustible", "FILTRO DE COMBUSTIBLE")))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/maintenance-rules", secondVehicle)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(ruleBody))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void returnsTheVehiclePhotoOnlyFromThePhotoEndpoint() throws Exception {
+        String photoData = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        String token = registerAndVerify("photo-" + UUID.randomUUID() + "@carhealth.test", "Foto");
+
+        long vehicleId = ((Number) JsonPath.read(mockMvc.perform(post("/api/v1/vehicles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"brand":"Seat","model":"León","year":2021,"nickname":"Foto",
+                                 "currentOdometer":10000,"fuelType":"GASOLINE_95","photoData":"%s"}
+                                """.formatted(photoData)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.photoData").value(photoData))
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+
+        // Ni el listado ni el dashboard arrastran la foto completa.
+        mockMvc.perform(get("/api/v1/vehicles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].photoData").doesNotExist());
+
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/dashboard", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.vehicle.photoData").doesNotExist());
+
+        // El detalle sí la incluye para editar el vehículo.
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.photoData").value(photoData));
+
+        MvcResult photo = mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/photo", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "image/png"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
+                        org.hamcrest.Matchers.containsString("private")))
+                .andExpect(header().exists(HttpHeaders.ETAG))
+                .andReturn();
+
+        byte[] expected = Base64.getDecoder().decode(photoData.substring(photoData.indexOf(',') + 1));
+        assertThat(photo.getResponse().getContentAsByteArray()).isEqualTo(expected);
+
+        String etag = photo.getResponse().getHeader(HttpHeaders.ETAG);
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/photo", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .header(HttpHeaders.IF_NONE_MATCH, etag))
+                .andExpect(status().isNotModified());
+
+        String outsider = registerAndVerify("photo-outsider-" + UUID.randomUUID() + "@carhealth.test", "Ajeno");
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/photo", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + outsider))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void normalizesPartQuantitiesToTheDatabaseScale() throws Exception {
+        String token = registerAndVerify("quantity-" + UUID.randomUUID() + "@carhealth.test", "Cantidades");
+        long vehicleId = createVehicle(token, "Cantidades");
+
+        String recordBody = """
+                {"date":"%s","odometer":10100,"category":"PREVENTIVE","title":"Aceite",
+                 "laborCost":0,"performedBy":"WORKSHOP",
+                 "parts":[{"partName":"Aceite","quantity":1.005,"unitPrice":10.00}]}
+                """.formatted(LocalDate.now());
+
+        mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/service-records", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(recordBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.parts[0].quantity").value(1.01))
+                .andExpect(jsonPath("$.parts[0].lineTotal").value(10.10))
+                .andExpect(jsonPath("$.partsCost").value(10.10))
+                .andExpect(jsonPath("$.totalCost").value(10.10));
+
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/service-records", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].parts[0].quantity").value(1.01))
+                .andExpect(jsonPath("$[0].parts[0].lineTotal").value(10.10));
+    }
+
+    @Test
+    void recordsTheAuditTrailAndIncrementsTheOptimisticVersion() throws Exception {
+        String token = registerAndVerify("audit-" + UUID.randomUUID() + "@carhealth.test", "Auditoría");
+        long vehicleId = createVehicle(token, "Auditoría");
+
+        mockMvc.perform(get("/api/v1/vehicles/{vehicleId}", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(0));
+
+        mockMvc.perform(put("/api/v1/vehicles/{vehicleId}", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"brand":"Seat","model":"León","year":2021,"nickname":"Auditada",
+                                 "currentOdometer":10000,"fuelType":"GASOLINE_95"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.updatedAt").isNotEmpty());
+
+        List<AuditLog> logs = auditLogRepository
+                .findByEntityTypeAndEntityIdOrderByIdAsc("VEHICLE", vehicleId);
+        assertThat(logs).extracting(AuditLog::getAction).containsExactly("CREATE", "UPDATE");
+        assertThat(logs).allMatch(log -> log.getUserId() != null);
+        assertThat(logs.get(1).getChangedFields()).contains("nickname");
+
+        mockMvc.perform(delete("/api/v1/vehicles/{vehicleId}", vehicleId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        logs = auditLogRepository.findByEntityTypeAndEntityIdOrderByIdAsc("VEHICLE", vehicleId);
+        assertThat(logs).extracting(AuditLog::getAction).containsExactly("CREATE", "UPDATE", "DELETE");
     }
 
     @Test
@@ -407,6 +636,18 @@ public abstract class AbstractApiFlowTest {
                                 """.formatted(email, code)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty());
+    }
+
+    private long createVehicle(String token, String nickname) throws Exception {
+        return ((Number) JsonPath.read(mockMvc.perform(post("/api/v1/vehicles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"brand":"Seat","model":"León","year":2021,"nickname":"%s",
+                                 "currentOdometer":10000,"fuelType":"GASOLINE_95"}
+                                """.formatted(nickname)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
     }
 
     private String registerAndVerify(String email, String displayName) throws Exception {

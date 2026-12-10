@@ -14,8 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Objects;
+import java.util.Map;
 
 @Service
 public class ServiceRecordService {
@@ -23,13 +24,16 @@ public class ServiceRecordService {
     private final ServiceRecordRepository serviceRecordRepository;
     private final MaintenanceRuleRepository ruleRepository;
     private final VehicleService vehicleService;
+    private final AuditLogService auditLogService;
 
     public ServiceRecordService(ServiceRecordRepository serviceRecordRepository,
                                 MaintenanceRuleRepository ruleRepository,
-                                VehicleService vehicleService) {
+                                VehicleService vehicleService,
+                                AuditLogService auditLogService) {
         this.serviceRecordRepository = serviceRecordRepository;
         this.ruleRepository = ruleRepository;
         this.vehicleService = vehicleService;
+        this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
@@ -42,14 +46,15 @@ public class ServiceRecordService {
 
     @Transactional
     public ServiceDtos.ServiceRecordDto create(Long vehicleId, Long userId, ServiceDtos.ServiceRecordRequest request) {
-        Vehicle vehicle = vehicleService.requireVehicle(vehicleId, userId);
+        String clientMutationId = trimToNull(request.clientMutationId());
+        // Bloquea el vehículo para serializar reintentos concurrentes con la
+        // misma clave de idempotencia antes de comprobar si ya existe.
+        Vehicle vehicle = vehicleService.requireVehicleForUpdate(vehicleId, userId);
 
-        if (request.clientMutationId() != null && !request.clientMutationId().isBlank()) {
-            var existing = serviceRecordRepository.findByClientMutationId(request.clientMutationId());
+        if (clientMutationId != null) {
+            var existing = serviceRecordRepository
+                    .findByVehicleIdAndClientMutationId(vehicleId, clientMutationId);
             if (existing.isPresent()) {
-                if (!existing.get().getVehicle().getId().equals(vehicleId)) {
-                    throw ApiException.notFound("Intervención no encontrada.");
-                }
                 return toDto(existing.get());
             }
         }
@@ -74,7 +79,7 @@ public class ServiceRecordService {
         record.setPerformedBy(request.performedBy());
         record.setNotes(trimToNull(request.notes()));
         record.setInvoiceFilePath(trimToNull(request.invoiceFilePath()));
-        record.setClientMutationId(trimToNull(request.clientMutationId()));
+        record.setClientMutationId(clientMutationId);
 
         BigDecimal labor = request.laborCost() != null ? request.laborCost().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2);
         record.setLaborCost(labor);
@@ -99,6 +104,8 @@ public class ServiceRecordService {
         if (request.odometer() > vehicle.getCurrentOdometer()) {
             vehicle.setCurrentOdometer(request.odometer());
         }
+        auditLogService.record("SERVICE_RECORD", record.getId(), userId,
+                AuditLogService.CREATE, serviceRecordSnapshot(record));
         return toDto(record);
     }
 
@@ -141,5 +148,22 @@ public class ServiceRecordService {
 
     private String trimToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private Map<String, Object> serviceRecordSnapshot(ServiceRecord record) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("vehicleId", record.getVehicle() != null ? record.getVehicle().getId() : null);
+        snapshot.put("date", record.getDate());
+        snapshot.put("odometer", record.getOdometer());
+        snapshot.put("category", record.getCategory() != null ? record.getCategory().name() : null);
+        snapshot.put("title", record.getTitle());
+        snapshot.put("ruleId", record.getRule() != null ? record.getRule().getId() : null);
+        snapshot.put("totalCost", record.getTotalCost());
+        snapshot.put("laborCost", record.getLaborCost());
+        snapshot.put("performedBy", record.getPerformedBy() != null ? record.getPerformedBy().name() : null);
+        snapshot.put("notes", record.getNotes());
+        snapshot.put("clientMutationId", record.getClientMutationId());
+        snapshot.put("partsCount", record.getParts().size());
+        return snapshot;
     }
 }

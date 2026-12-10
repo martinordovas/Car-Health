@@ -56,9 +56,11 @@ export class DashboardPageComponent {
 
   readonly dashboard = signal<Dashboard | null>(null);
   readonly stats = signal<VehicleStats | null>(null);
+  readonly vehiclePhoto = signal<string | null>(null);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   private currentVehicleId: number | null = null;
+  private photoVehicleId: number | null = null;
 
   protected readonly money = money;
   protected readonly km = km;
@@ -106,6 +108,8 @@ export class DashboardPageComponent {
       if (vehicleId === null) {
         this.dashboard.set(null);
         this.stats.set(null);
+        this.vehiclePhoto.set(null);
+        this.photoVehicleId = null;
         return;
       }
       untracked(() => this.load(vehicleId));
@@ -114,6 +118,7 @@ export class DashboardPageComponent {
 
   load(vehicleId: number): void {
     this.currentVehicleId = vehicleId;
+    this.loadPhoto(vehicleId);
     this.loading.set(true);
     this.error.set(null);
     forkJoin({
@@ -131,6 +136,22 @@ export class DashboardPageComponent {
           this.toast.error(errorMessage(error));
         },
       });
+  }
+
+  private loadPhoto(vehicleId: number): void {
+    this.photoVehicleId = vehicleId;
+    this.store.get(vehicleId).subscribe({
+      next: (vehicle) => {
+        if (this.photoVehicleId === vehicleId) {
+          this.vehiclePhoto.set(vehicle.photoData ?? null);
+        }
+      },
+      error: () => {
+        if (this.photoVehicleId === vehicleId) {
+          this.vehiclePhoto.set(null);
+        }
+      },
+    });
   }
 
   retry(): void {

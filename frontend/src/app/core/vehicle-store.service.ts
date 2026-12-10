@@ -99,6 +99,10 @@ export class VehicleStore {
     );
   }
 
+  get(id: number): Observable<Vehicle> {
+    return this.http.get<Vehicle>(`${this.base}/${id}`);
+  }
+
   update(id: number, input: VehicleInput): Observable<Vehicle> {
     return this.http.put<Vehicle>(`${this.base}/${id}`, input).pipe(
       tap((vehicle) => {

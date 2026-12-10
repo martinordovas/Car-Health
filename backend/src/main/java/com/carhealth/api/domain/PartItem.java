@@ -9,8 +9,12 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import org.hibernate.annotations.UpdateTimestamp;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
 
 @Entity
 @Table(name = "part_items")
@@ -38,6 +42,14 @@ public class PartItem {
 
     @Column(name = "unit_price", nullable = false, precision = 10, scale = 2)
     private BigDecimal unitPrice = BigDecimal.ZERO;
+
+    @Version
+    @Column(nullable = false)
+    private long version;
+
+    @UpdateTimestamp
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt = Instant.now();
 
     protected PartItem() {
     }
@@ -87,7 +99,7 @@ public class PartItem {
     }
 
     public void setQuantity(BigDecimal quantity) {
-        this.quantity = quantity;
+        this.quantity = quantity == null ? null : quantity.setScale(2, RoundingMode.HALF_UP);
     }
 
     public BigDecimal getUnitPrice() {
@@ -99,6 +111,14 @@ public class PartItem {
     }
 
     public BigDecimal lineTotal() {
-        return quantity.multiply(unitPrice);
+        return quantity.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    public long getVersion() {
+        return version;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
     }
 }
