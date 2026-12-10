@@ -1,9 +1,9 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, defer, from, map, throwError } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { dateShort, generateId, isNetworkError } from './format';
-import type { PartItem, ServiceRecord, ServiceRecordInput } from './models';
+import type { PartItem, ServiceRecord, ServiceRecordInput, ServiceRecordPage } from './models';
 import { ConnectivityService } from './connectivity.service';
 import { OfflineQueueService } from './offline-queue.service';
 import { VehicleStore } from './vehicle-store.service';
@@ -16,8 +16,14 @@ export class ServiceRecordService {
   private readonly store = inject(VehicleStore);
   private readonly base = `${environment.apiUrl}/vehicles`;
 
-  list(vehicleId: number): Observable<ServiceRecord[]> {
-    return this.http.get<ServiceRecord[]>(`${this.base}/${vehicleId}/service-records`);
+  list(vehicleId: number, cursor: string | null = null, limit = 50): Observable<ServiceRecordPage> {
+    let params = new HttpParams().set('limit', limit);
+    if (cursor) {
+      params = params.set('cursor', cursor);
+    }
+    return this.http.get<ServiceRecordPage>(`${this.base}/${vehicleId}/service-records`, {
+      params,
+    });
   }
 
   create(vehicleId: number, input: ServiceRecordInput): Observable<ServiceRecord> {
@@ -74,7 +80,9 @@ export class ServiceRecordService {
       unitPrice: part.unitPrice,
       lineTotal: Number((part.quantity * part.unitPrice).toFixed(2)),
     }));
-    const partsCost = Number(parts.reduce((sum, part) => sum + (part.lineTotal ?? 0), 0).toFixed(2));
+    const partsCost = Number(
+      parts.reduce((sum, part) => sum + (part.lineTotal ?? 0), 0).toFixed(2),
+    );
     const totalCost = input.totalCost ?? Number((input.laborCost + partsCost).toFixed(2));
     return {
       id: -Date.now(),

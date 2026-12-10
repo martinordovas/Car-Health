@@ -48,7 +48,12 @@ export class MaintenancePageComponent {
   );
   readonly rules = signal<MaintenanceRule[]>([]);
   readonly records = signal<ServiceRecord[]>([]);
+  readonly recordsTotalCost = signal(0);
+  readonly recordsTotalCount = signal(0);
+  readonly nextCursor = signal<string | null>(null);
+  readonly hasMore = signal(false);
   readonly loading = signal(false);
+  readonly loadingMore = signal(false);
   readonly error = signal<string | null>(null);
   readonly tab = signal<Tab>('plan');
   readonly expanded = signal<Set<number>>(new Set());
@@ -67,18 +72,22 @@ export class MaintenancePageComponent {
   protected readonly remainingDays = remainingDays;
   protected readonly dateMedium = dateMedium;
 
-  readonly displayRecords = computed(() => {
+  readonly pendingRecords = computed(() => {
     const vehicle = this.store.selected();
     if (!vehicle) return [];
-    const pending = this.queue
-      .itemsFor(vehicle.id, 'service')
-      .map((item) => item.preview as ServiceRecord);
-    return [...pending, ...this.records()].sort((a, b) => b.date.localeCompare(a.date));
+    return this.queue.itemsFor(vehicle.id, 'service').map((item) => item.preview as ServiceRecord);
   });
 
-  readonly totalSpent = computed(() =>
-    this.displayRecords().reduce((sum, record) => sum + record.totalCost, 0),
+  readonly displayRecords = computed(() =>
+    [...this.pendingRecords(), ...this.records()].sort((a, b) => b.date.localeCompare(a.date)),
   );
+
+  readonly totalSpent = computed(
+    () =>
+      this.recordsTotalCost() +
+      this.pendingRecords().reduce((sum, record) => sum + record.totalCost, 0),
+  );
+  readonly totalRecords = computed(() => this.recordsTotalCount() + this.pendingRecords().length);
   readonly overdueCount = computed(
     () => this.rules().filter((rule) => rule.status === 'OVERDUE').length,
   );
@@ -109,6 +118,10 @@ export class MaintenancePageComponent {
     this.currentVehicleId = vehicleId;
     this.loading.set(true);
     this.error.set(null);
+    this.recordsTotalCost.set(0);
+    this.recordsTotalCount.set(0);
+    this.nextCursor.set(null);
+    this.hasMore.set(false);
     forkJoin({
       rules: this.maintenanceService.list(vehicleId).pipe(catchError(() => of([]))),
       records: this.serviceRecordService.list(vehicleId),
@@ -116,11 +129,39 @@ export class MaintenancePageComponent {
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({
         next: ({ rules, records }) => {
+          if (this.currentVehicleId !== vehicleId) return;
           this.rules.set(rules);
-          this.records.set(records);
+          this.records.set(records.items);
+          this.recordsTotalCost.set(records.totalCost);
+          this.recordsTotalCount.set(records.totalCount);
+          this.nextCursor.set(records.nextCursor ?? null);
+          this.hasMore.set(records.hasMore);
         },
         error: (error: unknown) => {
           this.error.set(errorMessage(error));
+          this.toast.error(errorMessage(error));
+        },
+      });
+  }
+
+  loadMore(): void {
+    const vehicleId = this.currentVehicleId;
+    const cursor = this.nextCursor();
+    if (!vehicleId || !cursor || this.loadingMore()) return;
+    this.loadingMore.set(true);
+    this.serviceRecordService
+      .list(vehicleId, cursor)
+      .pipe(finalize(() => this.loadingMore.set(false)))
+      .subscribe({
+        next: (page) => {
+          if (this.currentVehicleId !== vehicleId) return;
+          this.records.update((records) => [...records, ...page.items]);
+          this.recordsTotalCost.set(page.totalCost);
+          this.recordsTotalCount.set(page.totalCount);
+          this.nextCursor.set(page.nextCursor ?? null);
+          this.hasMore.set(page.hasMore);
+        },
+        error: (error: unknown) => {
           this.toast.error(errorMessage(error));
         },
       });

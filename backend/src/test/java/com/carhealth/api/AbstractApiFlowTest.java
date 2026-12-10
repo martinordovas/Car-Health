@@ -146,7 +146,9 @@ public abstract class AbstractApiFlowTest {
         mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleId)
                         .header(HttpHeaders.AUTHORIZATION, auth))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2));
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.hasMore").value(false))
+                .andExpect(jsonPath("$.totals.fillCount").value(2));
 
         mockMvc.perform(post("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleId)
                         .header(HttpHeaders.AUTHORIZATION, auth)
@@ -352,7 +354,7 @@ public abstract class AbstractApiFlowTest {
         mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/fuel-logs", vehicleId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1));
+                .andExpect(jsonPath("$.items.length()").value(1));
     }
 
     @Test
@@ -464,8 +466,8 @@ public abstract class AbstractApiFlowTest {
         mockMvc.perform(get("/api/v1/vehicles/{vehicleId}/service-records", vehicleId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].parts[0].quantity").value(1.01))
-                .andExpect(jsonPath("$[0].parts[0].lineTotal").value(10.10));
+                .andExpect(jsonPath("$.items[0].parts[0].quantity").value(1.01))
+                .andExpect(jsonPath("$.items[0].parts[0].lineTotal").value(10.10));
     }
 
     @Test

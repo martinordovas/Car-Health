@@ -289,7 +289,9 @@
       "pending": "Pending",
       "fullTank": "Full tank",
       "partial": "Partial refuelling",
-      "savings": "Saved {amount}"
+      "savings": "Saved {amount}",
+      "loadMore": "Load more refuellings",
+      "loadingMore": "Loading…"
     },
     "form": {
       "noCarTitle": "Add a car first",
@@ -437,6 +439,8 @@
     "notes": "Notes",
     "invoice": "Invoice: {value}",
     "registerAnother": "Record another service",
+    "loadMore": "Load more services",
+    "loadingMore": "Loading…",
     "remaining": {
       "noDate": "No date",
       "overdue": {

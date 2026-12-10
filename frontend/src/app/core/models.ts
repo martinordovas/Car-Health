@@ -93,6 +93,26 @@ export interface FuelLog {
   failed?: boolean;
 }
 
+export interface CursorPage<T> {
+  items: T[];
+  nextCursor?: string | null;
+  hasMore: boolean;
+}
+
+export interface FuelTotals {
+  totalSpent: number;
+  totalLiters: number;
+  avgPricePerLiter?: number | null;
+  avgConsumption?: number | null;
+  lastConsumption?: number | null;
+  totalSavings: number;
+  fillCount: number;
+}
+
+export interface FuelLogPage extends CursorPage<FuelLog> {
+  totals: FuelTotals;
+}
+
 export interface FuelLogInput {
   date: string;
   odometer: number;
@@ -136,6 +156,11 @@ export interface ServiceRecord {
   createdAt: string;
   pending?: boolean;
   failed?: boolean;
+}
+
+export interface ServiceRecordPage extends CursorPage<ServiceRecord> {
+  totalCost: number;
+  totalCount: number;
 }
 
 export interface PartInput {

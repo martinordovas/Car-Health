@@ -8,12 +8,15 @@ import com.carhealth.api.dto.ServiceDtos;
 import com.carhealth.api.error.ApiException;
 import com.carhealth.api.repository.MaintenanceRuleRepository;
 import com.carhealth.api.repository.ServiceRecordRepository;
+import com.carhealth.api.repository.projection.ServiceAggregate;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,11 +40,48 @@ public class ServiceRecordService {
     }
 
     @Transactional(readOnly = true)
-    public List<ServiceDtos.ServiceRecordDto> list(Long vehicleId, Long userId) {
+    public ServiceDtos.ServiceRecordPage list(Long vehicleId, Long userId, String cursor, int limit) {
         vehicleService.requireVehicle(vehicleId, userId);
-        return serviceRecordRepository.findByVehicleIdOrderByDateDescOdometerDesc(vehicleId).stream()
-                .map(this::toDto)
+        int pageSize = Math.min(100, Math.max(1, limit));
+        List<Long> ids;
+        if (cursor == null || cursor.isBlank()) {
+            ids = serviceRecordRepository.findFirstPageIds(vehicleId, PageRequest.of(0, pageSize + 1));
+        } else {
+            CursorCodec.ServiceCursor decoded = CursorCodec.decodeService(cursor);
+            ids = serviceRecordRepository.findPageAfterIds(
+                    vehicleId,
+                    decoded.date(),
+                    decoded.odometer(),
+                    decoded.id(),
+                    PageRequest.of(0, pageSize + 1));
+        }
+
+        boolean hasMore = ids.size() > pageSize;
+        if (hasMore) {
+            ids = ids.subList(0, pageSize);
+        }
+        List<ServiceRecord> records = serviceRecordRepository.findWithDetailsByIds(ids).stream()
+                .sorted(Comparator
+                        .comparing(ServiceRecord::getDate)
+                        .thenComparing(ServiceRecord::getOdometer)
+                        .thenComparing(ServiceRecord::getId)
+                        .reversed())
                 .toList();
+        String nextCursor = hasMore && !records.isEmpty()
+                ? CursorCodec.encode(
+                        records.get(records.size() - 1).getDate(),
+                        records.get(records.size() - 1).getOdometer(),
+                        records.get(records.size() - 1).getId())
+                : null;
+        ServiceAggregate aggregate = serviceRecordRepository.aggregateByVehicle(vehicleId);
+        BigDecimal totalCost = aggregate.spent() != null ? aggregate.spent() : BigDecimal.ZERO;
+
+        return new ServiceDtos.ServiceRecordPage(
+                records.stream().map(this::toDto).toList(),
+                nextCursor,
+                hasMore,
+                totalCost.setScale(2, RoundingMode.HALF_UP),
+                aggregate.records() != null ? aggregate.records() : 0);
     }
 
     @Transactional

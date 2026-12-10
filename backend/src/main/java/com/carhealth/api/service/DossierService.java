@@ -6,6 +6,7 @@ import com.carhealth.api.domain.ServiceRecord;
 import com.carhealth.api.domain.Vehicle;
 import com.carhealth.api.dto.StatsDtos;
 import com.carhealth.api.dto.VehicleDtos;
+import com.carhealth.api.error.ApiException;
 import com.carhealth.api.repository.FuelLogRepository;
 import com.carhealth.api.repository.ServiceRecordRepository;
 import org.openpdf.text.Document;
@@ -19,6 +20,9 @@ import org.openpdf.text.Phrase;
 import org.openpdf.text.pdf.PdfPCell;
 import org.openpdf.text.pdf.PdfPTable;
 import org.openpdf.text.pdf.PdfWriter;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +31,7 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -46,36 +51,64 @@ public class DossierService {
     private final FuelLogRepository fuelLogRepository;
     private final ServiceRecordRepository serviceRecordRepository;
     private final AnalyticsService analyticsService;
+    private final DossierRateLimiter rateLimiter;
+    private final int maxServices;
+    private final long maxBytes;
 
     public DossierService(VehicleService vehicleService,
                           FuelLogRepository fuelLogRepository,
                           ServiceRecordRepository serviceRecordRepository,
-                          AnalyticsService analyticsService) {
+                          AnalyticsService analyticsService,
+                          DossierRateLimiter rateLimiter,
+                          @Value("${app.dossier.max-services:100}") int maxServices,
+                          @Value("${app.dossier.max-bytes:5242880}") long maxBytes) {
         this.vehicleService = vehicleService;
         this.fuelLogRepository = fuelLogRepository;
         this.serviceRecordRepository = serviceRecordRepository;
         this.analyticsService = analyticsService;
+        this.rateLimiter = rateLimiter;
+        this.maxServices = Math.max(1, maxServices);
+        this.maxBytes = Math.max(1024, maxBytes);
     }
 
     @Transactional(readOnly = true)
     public byte[] generate(Long vehicleId, Long userId) {
-        Vehicle vehicle = vehicleService.requireVehicle(vehicleId, userId);
-        List<ServiceRecord> services = serviceRecordRepository.findByVehicleIdOrderByDateDescOdometerDesc(vehicleId);
-        List<FuelLog> fuelLogs = fuelLogRepository.findByVehicleIdOrderByDateDescOdometerDesc(vehicleId);
-        StatsDtos.VehicleStatsDto stats = analyticsService.vehicleStats(vehicleId, userId);
-
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Document document = new Document(PageSize.A4, 42, 42, 42, 46);
+        rateLimiter.acquire(userId);
         try {
-            PdfWriter.getInstance(document, out);
-            document.open();
-            render(document, vehicle, stats, services, fuelLogs);
-        } catch (DocumentException ex) {
-            throw new IllegalStateException("No se pudo generar el dossier PDF", ex);
+            Vehicle vehicle = vehicleService.requireVehicle(vehicleId, userId);
+            List<ServiceRecord> services = serviceRecordRepository.findWithDetailsByIds(
+                            serviceRecordRepository.findRecentIds(vehicleId, PageRequest.of(0, maxServices)))
+                    .stream()
+                    .sorted(Comparator
+                            .comparing(ServiceRecord::getDate)
+                            .thenComparing(ServiceRecord::getOdometer)
+                            .thenComparing(ServiceRecord::getId)
+                            .reversed())
+                    .toList();
+            List<FuelLog> fuelLogs = fuelLogRepository.findRecent(vehicleId, PageRequest.of(0, 10));
+            StatsDtos.VehicleStatsDto stats = analyticsService.vehicleStats(vehicleId, userId);
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            Document document = new Document(PageSize.A4, 42, 42, 42, 46);
+            try {
+                PdfWriter.getInstance(document, out);
+                document.open();
+                render(document, vehicle, stats, services, fuelLogs);
+            } catch (DocumentException ex) {
+                throw new IllegalStateException("No se pudo generar el dossier PDF", ex);
+            } finally {
+                document.close();
+            }
+            byte[] pdf = out.toByteArray();
+            if (pdf.length > maxBytes) {
+                throw new ApiException(
+                        HttpStatus.PAYLOAD_TOO_LARGE,
+                        "El dossier supera el tamaño máximo permitido. Reduce el número de registros.");
+            }
+            return pdf;
         } finally {
-            document.close();
+            rateLimiter.release();
         }
-        return out.toByteArray();
     }
 
     private void render(Document document, Vehicle vehicle, StatsDtos.VehicleStatsDto stats,
