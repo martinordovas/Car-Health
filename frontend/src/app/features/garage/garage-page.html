@@ -338,6 +338,43 @@
       </section>
 
       <section class="card p-5">
+        <div class="flex items-start gap-3">
+          <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand dark:text-accent">
+            <app-icon name="settings" [size]="17" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <h2 class="text-sm font-bold">{{ 'garage.offlineCacheTitle' | t }}</h2>
+            <p class="mt-1 text-[11px] leading-relaxed text-muted">
+              {{ 'garage.offlineCacheDescription' | t }}
+            </p>
+          </div>
+        </div>
+        <div class="mt-4 rounded-xl bg-surface-soft px-3 py-3">
+          <div class="flex items-center justify-between gap-3 text-[11px] font-semibold">
+            <span>{{ cacheUsage() }}</span>
+            <span class="text-faint">{{ cacheEntries() }}</span>
+          </div>
+          <div class="mt-2 h-2 overflow-hidden rounded-full bg-surface-strong">
+            <div class="h-full rounded-full bg-brand" [style.width.%]="cachePercent()"></div>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="btn btn-surface btn-sm mt-3 w-full"
+          (click)="clearOfflineCache()"
+          [disabled]="cacheClearing() || (cacheStats()?.entries ?? 0) === 0"
+        >
+          @if (cacheClearing()) {
+            <app-icon name="refresh" [size]="14" class="spin-slow" />
+            {{ 'garage.clearingCache' | t }}
+          } @else {
+            <app-icon name="trash" [size]="14" />
+            {{ 'garage.clearCache' | t }}
+          }
+        </button>
+      </section>
+
+      <section class="card p-5">
         <h2 class="text-sm font-bold">{{ 'garage.sessionTitle' | t }}</h2>
         <button type="button" class="btn btn-danger mt-4 w-full" (click)="logout()">
           <app-icon name="logout" [size]="16" />

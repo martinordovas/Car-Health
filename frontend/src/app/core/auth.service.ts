@@ -22,7 +22,7 @@ export class AuthService {
       .post<AuthResponse>(`${this.base}/login`, { email, password }, { withCredentials: true })
       .pipe(
         tap((response) => {
-          void this.store.clearResponses();
+          void this.store.clearResponsesForUser(response.user.id);
           this.session.save(response);
         }),
       );
@@ -41,7 +41,7 @@ export class AuthService {
       .post<AuthResponse>(`${this.base}/verify-email`, { email, code }, { withCredentials: true })
       .pipe(
         tap((response) => {
-          void this.store.clearResponses();
+          void this.store.clearResponsesForUser(response.user.id);
           this.session.save(response);
         }),
       );
@@ -87,7 +87,7 @@ export class AuthService {
   changePassword(currentPassword: string, newPassword: string): Observable<void> {
     return this.http
       .post<void>(`${this.base}/change-password`, { currentPassword, newPassword })
-      .pipe(tap(() => this.session.clear()));
+      .pipe(tap(() => this.clearLocalSession(false)));
   }
 
   logout(redirect = true): void {
@@ -103,8 +103,11 @@ export class AuthService {
   }
 
   private clearLocalSession(redirect: boolean): void {
+    const userId = this.session.userId();
     this.session.clear();
-    void this.store.clearResponses();
+    if (userId !== null) {
+      void this.store.clearResponsesForUser(userId);
+    }
     if (redirect) {
       void this.router.navigate(['/login']);
     }

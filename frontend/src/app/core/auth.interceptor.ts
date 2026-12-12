@@ -37,8 +37,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
   const expireSession = (): void => {
     const hadSession = session.token() !== null;
+    const userId = session.userId();
     session.clear();
-    void store.clearResponses();
+    if (userId !== null) {
+      void store.clearResponsesForUser(userId);
+    }
     if (hadSession) {
       toast.info(i18n.t('errors.sessionExpired'));
       void router.navigate(['/login']);

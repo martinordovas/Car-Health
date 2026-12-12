@@ -3,13 +3,15 @@ import { inject } from '@angular/core';
 import { catchError, from, of, switchMap, tap, throwError } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { ConnectivityService } from './connectivity.service';
+import { isExcludedCacheUrl } from './offline-cache-policy';
 import { OfflineStoreService } from './offline-store.service';
 import { SessionService } from './session.service';
 import { isNetworkError } from './format';
 
 export const offlineCacheInterceptor: HttpInterceptorFn = (req, next) => {
   const isApiRequest = req.url.startsWith(environment.apiUrl) || req.url.startsWith('/api/');
-  if (req.method !== 'GET' || !isApiRequest || req.url.includes('/dossier.pdf')) {
+  const isJsonResponse = req.responseType === 'json';
+  if (req.method !== 'GET' || !isApiRequest || !isJsonResponse || isExcludedCacheUrl(req.url)) {
     return next(req);
   }
 
@@ -45,7 +47,7 @@ export const offlineCacheInterceptor: HttpInterceptorFn = (req, next) => {
     tap((event) => {
       if (event instanceof HttpResponse) {
         connectivity.markReachable();
-        void store.putResponse(key, event.body);
+        void store.putResponse(key, req.url, event.body, session.userId());
       }
     }),
     catchError((error: unknown) => {

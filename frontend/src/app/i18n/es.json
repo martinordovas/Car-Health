@@ -653,6 +653,16 @@
     "lightMode": "Modo claro",
     "savedDevice": "Se guarda en este dispositivo",
     "localCopy": "La app guarda una copia local de tus datos para consultarlos sin cobertura.",
+    "offlineCacheTitle": "Caché sin conexión",
+    "offlineCacheDescription": "Guardamos una copia temporal de tus datos para consultarlos sin conexión. Se elimina al cerrar sesión.",
+    "offlineCacheUsage": "{used} de {max} MB",
+    "offlineCacheEntries": {
+      "one": "1 respuesta guardada",
+      "other": "{count} respuestas guardadas"
+    },
+    "clearCache": "Vaciar caché",
+    "clearingCache": "Vaciando…",
+    "cacheCleared": "Caché local vaciada.",
     "sessionTitle": "Sesión",
     "logout": "Cerrar sesión",
     "footer": "Car Health · v1.0",

@@ -653,6 +653,16 @@
     "lightMode": "Light mode",
     "savedDevice": "Saved on this device",
     "localCopy": "The app keeps a local copy of your data so you can view it without coverage.",
+    "offlineCacheTitle": "Offline cache",
+    "offlineCacheDescription": "We keep a temporary copy of your data so you can check it offline. It is removed when you sign out.",
+    "offlineCacheUsage": "{used} of {max} MB",
+    "offlineCacheEntries": {
+      "one": "1 saved response",
+      "other": "{count} saved responses"
+    },
+    "clearCache": "Clear cache",
+    "clearingCache": "Clearing…",
+    "cacheCleared": "Local cache cleared.",
     "sessionTitle": "Session",
     "logout": "Log out",
     "footer": "Car Health · v1.0",
