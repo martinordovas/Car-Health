@@ -119,7 +119,7 @@
           <p class="text-[10px] font-bold uppercase tracking-[0.1em] text-faint">
             {{ 'fuel.list.fills' | t }}
           </p>
-          <p class="metric-value mt-2 text-lg sm:text-xl">{{ displayLogs().length }}</p>
+          <p class="metric-value mt-2 text-lg sm:text-xl">{{ fillCount() }}</p>
         </div>
       </div>
 
@@ -185,6 +185,25 @@
           </section>
         }
       </div>
+
+      @if (hasMore() || loadingMore()) {
+        <div class="mt-5 flex justify-center">
+          <button
+            type="button"
+            class="btn btn-surface"
+            (click)="loadMore()"
+            [disabled]="loadingMore()"
+          >
+            @if (loadingMore()) {
+              <app-icon name="refresh" [size]="16" class="spin-slow" />
+              {{ 'fuel.list.loadingMore' | t }}
+            } @else {
+              <app-icon name="chevron-down" [size]="16" />
+              {{ 'fuel.list.loadMore' | t }}
+            }
+          </button>
+        </div>
+      }
     }
   </div>
 }

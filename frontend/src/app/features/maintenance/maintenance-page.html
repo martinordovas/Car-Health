@@ -94,10 +94,10 @@
           <p class="metric-value mt-2 text-xl">{{ money(totalSpent()) }}</p>
           <p class="mt-1 text-[11px] text-muted">
             {{
-              (displayRecords().length === 1
+              (totalRecords() === 1
                 ? 'maintenance.interventions.one'
                 : 'maintenance.interventions.other'
-              ) | t: { count: displayRecords().length }
+              ) | t: { count: totalRecords() }
             }}
           </p>
         </div>
@@ -139,9 +139,9 @@
         >
           <app-icon name="file-text" [size]="15" />
           {{ 'maintenance.historyTab' | t }}
-          @if (displayRecords().length > 0) {
+          @if (totalRecords() > 0) {
             <span class="rounded-full bg-surface-strong px-1.5 py-0.5 text-[9px] text-muted">{{
-              displayRecords().length
+              totalRecords()
             }}</span>
           }
         </button>
@@ -433,6 +433,22 @@
           </div>
 
           <div class="mt-5 flex justify-center">
+            @if (hasMore() || loadingMore()) {
+              <button
+                type="button"
+                class="btn btn-surface me-2"
+                (click)="loadMore()"
+                [disabled]="loadingMore()"
+              >
+                @if (loadingMore()) {
+                  <app-icon name="refresh" [size]="16" class="spin-slow" />
+                  {{ 'maintenance.loadingMore' | t }}
+                } @else {
+                  <app-icon name="chevron-down" [size]="16" />
+                  {{ 'maintenance.loadMore' | t }}
+                }
+              </button>
+            }
             <a routerLink="/app/services/new" class="btn btn-surface">
               <app-icon name="plus" [size]="16" />
               {{ 'maintenance.registerAnother' | t }}

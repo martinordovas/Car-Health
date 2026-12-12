@@ -349,7 +349,7 @@ export class FuelFormPageComponent {
 
   private loadLogs(vehicleId: number): void {
     this.fuelService.list(vehicleId).subscribe({
-      next: (logs) => this.logs.set(logs),
+      next: (page) => this.logs.set(page.items),
       error: () => this.logs.set([]),
     });
   }

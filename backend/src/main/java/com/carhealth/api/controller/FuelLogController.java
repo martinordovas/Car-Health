@@ -5,6 +5,7 @@ import com.carhealth.api.security.AuthUser;
 import com.carhealth.api.service.AnalyticsService;
 import com.carhealth.api.service.FuelLogService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -14,10 +15,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/vehicles/{vehicleId}/fuel-logs")
@@ -33,11 +33,15 @@ public class FuelLogController {
     }
 
     @GetMapping
-    @Operation(summary = "Historial de repostajes")
-    public List<FuelDtos.FuelLogDto> list(
+    @Operation(summary = "Historial de repostajes paginado por cursor")
+    public FuelDtos.FuelLogPage list(
             @AuthenticationPrincipal AuthUser user,
-            @PathVariable Long vehicleId) {
-        return fuelLogService.list(vehicleId, user.id());
+            @PathVariable Long vehicleId,
+            @Parameter(description = "Cursor opaco devuelto en la página anterior")
+            @RequestParam(required = false) String cursor,
+            @Parameter(description = "Tamaño de página (1-100)")
+            @RequestParam(defaultValue = "50") int limit) {
+        return fuelLogService.list(vehicleId, user.id(), cursor, limit);
     }
 
     @PostMapping

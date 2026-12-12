@@ -6,6 +6,8 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+    properties:
+      hibernate.generate_statistics: true
   h2:
     console:
       enabled: false

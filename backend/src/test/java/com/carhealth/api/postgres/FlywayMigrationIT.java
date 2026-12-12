@@ -52,9 +52,9 @@ class FlywayMigrationIT extends AbstractPostgresIT {
 
         assertThat(applied)
                 .extracting((MigrationInfo info) -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
         assertThat(applied).allMatch(info -> info.getState() == MigrationState.SUCCESS);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("8");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("9");
         assertThat(flyway.info().pending()).isEmpty();
 
         // Falla si una migración ya aplicada se editó (checksum distinto) o si
@@ -83,10 +83,12 @@ class FlywayMigrationIT extends AbstractPostgresIT {
         assertThat(isIdentityColumn("users", "id")).isTrue();
         assertThat(isIdentityColumn("fuel_logs", "id")).isTrue();
 
-        assertThat(indexesOf("fuel_logs")).contains("idx_fuel_vehicle_date", "idx_fuel_vehicle_odo");
+        assertThat(indexesOf("fuel_logs"))
+                .contains("idx_fuel_vehicle_cursor", "idx_fuel_vehicle_odo")
+                .doesNotContain("idx_fuel_vehicle_date");
         assertThat(indexesOf("service_records"))
-                .contains("idx_service_rule_date", "idx_service_vehicle_order")
-                .doesNotContain("idx_service_vehicle_date");
+                .contains("idx_service_rule_cursor", "idx_service_vehicle_cursor")
+                .doesNotContain("idx_service_rule_date", "idx_service_vehicle_order", "idx_service_vehicle_date");
         assertThat(indexesOf("maintenance_rules")).contains("uk_rules_vehicle_name_key");
         assertThat(indexesOf("audit_log"))
                 .contains("idx_audit_entity", "idx_audit_user", "idx_audit_created");
@@ -168,8 +170,8 @@ class FlywayMigrationIT extends AbstractPostgresIT {
                 .migrate();
 
         assertThat(upgrade.success).isTrue();
-        assertThat(upgrade.migrationsExecuted).isEqualTo(6);
-        assertThat(upgrade.targetSchemaVersion).isEqualTo("8");
+        assertThat(upgrade.migrationsExecuted).isEqualTo(7);
+        assertThat(upgrade.targetSchemaVersion).isEqualTo("9");
 
         // 3. Los datos siguen ahí y las columnas nuevas tienen sus valores por defecto.
         try (Connection connection = connect(database)) {

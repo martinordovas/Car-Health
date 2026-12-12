@@ -72,4 +72,11 @@ public final class FuelDtos {
             List<StatsDtos.PricePoint> prices,
             List<StatsDtos.StationStats> stations) {
     }
+
+    public record FuelLogPage(
+            List<FuelLogDto> items,
+            String nextCursor,
+            boolean hasMore,
+            FuelTotals totals) {
+    }
 }

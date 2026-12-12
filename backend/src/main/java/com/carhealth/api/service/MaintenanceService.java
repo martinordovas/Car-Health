@@ -2,21 +2,24 @@ package com.carhealth.api.service;
 
 import com.carhealth.api.domain.MaintenanceRule;
 import com.carhealth.api.domain.ServiceCategory;
-import com.carhealth.api.domain.ServiceRecord;
 import com.carhealth.api.domain.Vehicle;
 import com.carhealth.api.dto.MaintenanceDtos;
 import com.carhealth.api.error.ApiException;
 import com.carhealth.api.repository.MaintenanceRuleRepository;
 import com.carhealth.api.repository.ServiceRecordRepository;
+import com.carhealth.api.repository.projection.RuleLastService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.Date;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class MaintenanceService {
@@ -39,8 +42,9 @@ public class MaintenanceService {
     @Transactional(readOnly = true)
     public List<MaintenanceDtos.RuleDto> list(Long vehicleId, Long userId) {
         Vehicle vehicle = vehicleService.requireVehicle(vehicleId, userId);
+        Map<Long, RuleLastService> lastServices = lastServicesByRule(vehicleId);
         return ruleRepository.findByVehicleIdOrderByIdAsc(vehicleId).stream()
-                .map(rule -> toDto(rule, vehicle, lastService(rule.getId())))
+                .map(rule -> toDto(rule, vehicle, lastServices.get(rule.getId())))
                 .sorted(Comparator
                         .comparingInt((MaintenanceDtos.RuleDto dto) -> statusRank(dto.status()))
                         .thenComparing(dto -> dto.remainingKm() == null ? Integer.MAX_VALUE : dto.remainingKm())
@@ -81,8 +85,9 @@ public class MaintenanceService {
 
     @Transactional(readOnly = true)
     public List<MaintenanceDtos.RuleDto> upcoming(Vehicle vehicle, int limit) {
+        Map<Long, RuleLastService> lastServices = lastServicesByRule(vehicle.getId());
         return ruleRepository.findByVehicleIdOrderByIdAsc(vehicle.getId()).stream()
-                .map(rule -> toDto(rule, vehicle, lastService(rule.getId())))
+                .map(rule -> toDto(rule, vehicle, lastServices.get(rule.getId())))
                 .sorted(Comparator
                         .comparingInt((MaintenanceDtos.RuleDto dto) -> statusRank(dto.status()))
                         .thenComparing(dto -> dto.remainingKm() == null ? Integer.MAX_VALUE : dto.remainingKm())
@@ -91,13 +96,33 @@ public class MaintenanceService {
                 .toList();
     }
 
-    private ServiceRecord lastService(Long ruleId) {
-        return serviceRecordRepository.findFirstByRuleIdOrderByDateDescOdometerDesc(ruleId).orElse(null);
+    private Map<Long, RuleLastService> lastServicesByRule(Long vehicleId) {
+        return serviceRecordRepository.findLatestServicesByRule(vehicleId).stream()
+                .map(this::toLastService)
+                .collect(Collectors.toMap(RuleLastService::ruleId, Function.identity()));
     }
 
-    private MaintenanceDtos.RuleDto toDto(MaintenanceRule rule, Vehicle vehicle, ServiceRecord last) {
-        Integer baseKm = last != null ? last.getOdometer() : rule.getBaselineOdometer();
-        LocalDate baseDate = last != null ? last.getDate() : rule.getBaselineDate();
+    private RuleLastService toLastService(Object[] row) {
+        return new RuleLastService(
+                ((Number) row[0]).longValue(),
+                toLocalDate(row[1]),
+                row[2] != null ? ((Number) row[2]).intValue() : null,
+                (String) row[3]);
+    }
+
+    private LocalDate toLocalDate(Object value) {
+        if (value instanceof LocalDate date) {
+            return date;
+        }
+        if (value instanceof Date date) {
+            return date.toLocalDate();
+        }
+        return value != null ? LocalDate.parse(value.toString()) : null;
+    }
+
+    private MaintenanceDtos.RuleDto toDto(MaintenanceRule rule, Vehicle vehicle, RuleLastService last) {
+        Integer baseKm = last != null ? last.odometer() : rule.getBaselineOdometer();
+        LocalDate baseDate = last != null ? last.date() : rule.getBaselineDate();
 
         Integer nextKm = rule.getIntervalKm() != null && baseKm != null
                 ? baseKm + rule.getIntervalKm() : null;
@@ -119,9 +144,9 @@ public class MaintenanceService {
                 rule.getIntervalMonths(),
                 rule.getBaselineOdometer(),
                 rule.getBaselineDate(),
-                last != null ? last.getDate() : null,
-                last != null ? last.getOdometer() : null,
-                last != null ? last.getTitle() : null,
+                last != null ? last.date() : null,
+                last != null ? last.odometer() : null,
+                last != null ? last.title() : null,
                 nextDate,
                 nextKm,
                 remainingKm,

@@ -70,6 +70,13 @@ app:
     enabled: ${MAIL_ENABLED:false}
     from: ${MAIL_FROM:no-reply@carhealth.local}
     from-name: ${MAIL_FROM_NAME:Car Health}
+  dossier:
+    # Protección del PDF: peticiones por usuario, ventana y generaciones simultáneas.
+    max-requests: ${DOSSIER_MAX_REQUESTS:3}
+    window-minutes: ${DOSSIER_WINDOW_MINUTES:5}
+    max-concurrent: ${DOSSIER_MAX_CONCURRENT:2}
+    max-services: ${DOSSIER_MAX_SERVICES:100}
+    max-bytes: ${DOSSIER_MAX_BYTES:5242880}
 
 springdoc:
   api-docs:

@@ -5,18 +5,19 @@ import com.carhealth.api.domain.Vehicle;
 import com.carhealth.api.dto.FuelDtos;
 import com.carhealth.api.error.ApiException;
 import com.carhealth.api.repository.FuelLogRepository;
+import com.carhealth.api.repository.projection.FuelAggregate;
+import com.carhealth.api.repository.projection.StationPriceAggregate;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 
 @Service
@@ -38,11 +39,38 @@ public class FuelLogService {
     }
 
     @Transactional(readOnly = true)
-    public List<FuelDtos.FuelLogDto> list(Long vehicleId, Long userId) {
+    public FuelDtos.FuelLogPage list(Long vehicleId, Long userId, String cursor, int limit) {
         vehicleService.requireVehicle(vehicleId, userId);
-        return fuelLogRepository.findByVehicleIdOrderByDateDescOdometerDesc(vehicleId).stream()
-                .map(this::toDto)
-                .toList();
+        int pageSize = sanitizeLimit(limit);
+        List<FuelLog> logs;
+        if (cursor == null || cursor.isBlank()) {
+            logs = fuelLogRepository.findFirstPage(vehicleId, PageRequest.of(0, pageSize + 1));
+        } else {
+            CursorCodec.FuelCursor decoded = CursorCodec.decodeFuel(cursor);
+            logs = fuelLogRepository.findPageAfter(
+                    vehicleId,
+                    decoded.date(),
+                    decoded.odometer(),
+                    decoded.id(),
+                    PageRequest.of(0, pageSize + 1));
+        }
+
+        boolean hasMore = logs.size() > pageSize;
+        if (hasMore) {
+            logs = logs.subList(0, pageSize);
+        }
+        String nextCursor = hasMore
+                ? CursorCodec.encode(
+                        logs.get(logs.size() - 1).getDate(),
+                        logs.get(logs.size() - 1).getOdometer(),
+                        logs.get(logs.size() - 1).getId())
+                : null;
+
+        return new FuelDtos.FuelLogPage(
+                logs.stream().map(this::toDto).toList(),
+                nextCursor,
+                hasMore,
+                totals(vehicleId));
     }
 
     @Transactional
@@ -83,7 +111,6 @@ public class FuelLogService {
         price = price.setScale(3, RoundingMode.HALF_UP);
         total = total.setScale(2, RoundingMode.HALF_UP);
 
-        List<FuelLog> previousLogs = fuelLogRepository.findByVehicleIdOrderByOdometerAsc(vehicleId);
         boolean fullTank = request.fullTank() == null || request.fullTank();
 
         FuelLog log = new FuelLog(vehicle);
@@ -98,8 +125,8 @@ public class FuelLogService {
         log.setBoardComputerAvg(request.boardComputerAvg());
         log.setClientMutationId(clientMutationId);
 
-        applySavings(log, previousLogs, liters, price);
-        log.setComputedConsumption(computeConsumption(previousLogs, request.odometer(), liters, fullTank));
+        applySavings(log, vehicleId, liters, price);
+        log.setComputedConsumption(computeConsumption(vehicleId, request.odometer(), liters, fullTank));
 
         fuelLogRepository.save(log);
         if (request.odometer() > vehicle.getCurrentOdometer()) {
@@ -109,31 +136,21 @@ public class FuelLogService {
         return toDto(log);
     }
 
-    private void applySavings(FuelLog log, List<FuelLog> previousLogs, BigDecimal liters, BigDecimal price) {
+    private void applySavings(FuelLog log, Long vehicleId, BigDecimal liters, BigDecimal price) {
         String stationKey = stationKey(log.getStationLocation(), log.getStationName());
-        List<FuelLog> sameStation = stationKey == null ? List.of() : previousLogs.stream()
-                .filter(previous -> stationKey.equalsIgnoreCase(stationKey(previous.getStationLocation(), previous.getStationName())))
-                .toList();
-
         BigDecimal reference = null;
         String comparisonType = null;
 
-        if (!sameStation.isEmpty()) {
-            BigDecimal totalLiters = sameStation.stream()
-                    .map(FuelLog::getLiters)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            if (totalLiters.signum() > 0) {
-                BigDecimal weighted = sameStation.stream()
-                        .map(previous -> previous.getPricePerLiter().multiply(previous.getLiters()))
-                        .reduce(BigDecimal.ZERO, BigDecimal::add);
-                reference = weighted.divide(totalLiters, 3, RoundingMode.HALF_UP);
+        if (stationKey != null) {
+            StationPriceAggregate station = fuelLogRepository.stationAverage(vehicleId, stationKey);
+            if (station != null && station.liters() != null && station.liters().signum() > 0) {
+                reference = station.weightedPrice().divide(station.liters(), 3, RoundingMode.HALF_UP);
                 comparisonType = "STATION_AVERAGE";
             }
         }
 
-        if (reference == null && !previousLogs.isEmpty()) {
-            reference = previousLogs.stream()
-                    .max(Comparator.comparing(FuelLog::getDate).thenComparing(FuelLog::getOdometer))
+        if (reference == null) {
+            reference = fuelLogRepository.findFirstByVehicleIdOrderByDateDescOdometerDesc(vehicleId)
                     .map(FuelLog::getPricePerLiter)
                     .orElse(null);
             comparisonType = reference != null ? "PREVIOUS_FILL" : null;
@@ -144,10 +161,6 @@ public class FuelLogService {
         }
 
         BigDecimal difference = reference.subtract(price);
-        BigDecimal percent = difference
-                .divide(reference, 4, RoundingMode.HALF_UP)
-                .multiply(ONE_HUNDRED)
-                .setScale(1, RoundingMode.HALF_UP);
         BigDecimal savings = difference.signum() > 0
                 ? difference.multiply(liters).setScale(2, RoundingMode.HALF_UP)
                 : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
@@ -157,14 +170,13 @@ public class FuelLogService {
         log.setSavingsType(comparisonType);
     }
 
-    private BigDecimal computeConsumption(List<FuelLog> previousLogs, Integer odometer, BigDecimal liters, boolean fullTank) {
+    private BigDecimal computeConsumption(Long vehicleId, Integer odometer, BigDecimal liters, boolean fullTank) {
         if (!fullTank) {
             return null;
         }
-        Optional<FuelLog> previousFull = previousLogs.stream()
-                .filter(FuelLog::isFullTank)
-                .filter(previous -> previous.getOdometer() < odometer)
-                .max(Comparator.comparing(FuelLog::getOdometer));
+        Optional<FuelLog> previousFull = fuelLogRepository
+                .findFirstByVehicleIdAndFullTankTrueAndOdometerLessThanOrderByOdometerDescIdDesc(
+                        vehicleId, odometer);
         if (previousFull.isEmpty()) {
             return null;
         }
@@ -172,15 +184,51 @@ public class FuelLogService {
         if (distance <= 0) {
             return null;
         }
-        BigDecimal litersSincePrevious = previousLogs.stream()
-                .filter(previous -> previous.getOdometer() > previousFull.get().getOdometer())
-                .map(FuelLog::getLiters)
-                .reduce(liters, BigDecimal::add);
+        BigDecimal litersSincePrevious = fuelLogRepository
+                .sumLitersAfter(vehicleId, previousFull.get().getOdometer())
+                .add(liters);
 
         return litersSincePrevious
                 .divide(BigDecimal.valueOf(distance), 4, RoundingMode.HALF_UP)
                 .multiply(ONE_HUNDRED)
                 .setScale(2, RoundingMode.HALF_UP);
+    }
+
+    @Transactional(readOnly = true)
+    public FuelDtos.FuelTotals totals(Long vehicleId) {
+        FuelAggregate aggregate = fuelLogRepository.aggregateByVehicle(vehicleId);
+        List<BigDecimal> recentConsumptions = fuelLogRepository
+                .findRecentConsumptionPoints(vehicleId, PageRequest.of(0, 6)).stream()
+                .map(point -> point.value())
+                .toList();
+        BigDecimal avgConsumption = recentConsumptions.isEmpty()
+                ? null
+                : recentConsumptions.stream()
+                        .reduce(BigDecimal.ZERO, BigDecimal::add)
+                        .divide(BigDecimal.valueOf(recentConsumptions.size()), 2, RoundingMode.HALF_UP);
+        BigDecimal lastConsumption = fuelLogRepository
+                .findFirstByVehicleIdAndComputedConsumptionIsNotNullOrderByDateDescOdometerDescIdDesc(vehicleId)
+                .map(FuelLog::getComputedConsumption)
+                .orElse(null);
+        BigDecimal liters = aggregate.liters() != null ? aggregate.liters() : BigDecimal.ZERO;
+        BigDecimal spent = aggregate.spent() != null ? aggregate.spent() : BigDecimal.ZERO;
+        BigDecimal avgPrice = liters.signum() > 0
+                ? spent.divide(liters, 3, RoundingMode.HALF_UP)
+                : null;
+        BigDecimal savings = aggregate.savings() != null ? aggregate.savings() : BigDecimal.ZERO;
+
+        return new FuelDtos.FuelTotals(
+                spent.setScale(2, RoundingMode.HALF_UP),
+                liters.setScale(3, RoundingMode.HALF_UP),
+                avgPrice,
+                avgConsumption,
+                lastConsumption,
+                savings.setScale(2, RoundingMode.HALF_UP),
+                aggregate.fills() != null ? Math.toIntExact(aggregate.fills()) : 0);
+    }
+
+    private int sanitizeLimit(int limit) {
+        return Math.min(100, Math.max(1, limit));
     }
 
     public FuelDtos.FuelLogDto toDto(FuelLog log) {

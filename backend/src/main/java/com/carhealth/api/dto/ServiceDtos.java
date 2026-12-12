@@ -69,4 +69,12 @@ public final class ServiceDtos {
             List<PartDto> parts,
             Instant createdAt) {
     }
+
+    public record ServiceRecordPage(
+            List<ServiceRecordDto> items,
+            String nextCursor,
+            boolean hasMore,
+            BigDecimal totalCost,
+            long totalCount) {
+    }
 }

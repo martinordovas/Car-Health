@@ -5,6 +5,7 @@ import { finalize } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { ConnectivityService } from '../../core/connectivity.service';
 import { DossierService } from '../../core/dossier.service';
+import { localeTag } from '../../core/i18n';
 import { I18nService } from '../../core/i18n.service';
 import {
   dateMedium,
@@ -17,6 +18,7 @@ import {
 } from '../../core/format';
 import type { FuelType, QueuedMutation, Vehicle, VehicleInput } from '../../core/models';
 import { OfflineQueueService } from '../../core/offline-queue.service';
+import { OfflineStoreService, type CacheStats } from '../../core/offline-store.service';
 import { SessionService } from '../../core/session.service';
 import { ThemeService } from '../../core/theme.service';
 import { ToastService } from '../../core/toast.service';
@@ -48,6 +50,7 @@ export class GaragePageComponent {
   private readonly dossier = inject(DossierService);
   private readonly i18n = inject(I18nService);
   private readonly toast = inject(ToastService);
+  private readonly offlineStore = inject(OfflineStoreService);
   readonly store = inject(VehicleStore);
   readonly session = inject(SessionService);
   readonly queue = inject(OfflineQueueService);
@@ -68,6 +71,8 @@ export class GaragePageComponent {
   readonly passwordError = signal<string | null>(null);
   readonly photoProcessing = signal(false);
   readonly photoError = signal<string | null>(null);
+  readonly cacheStats = signal<CacheStats | null>(null);
+  readonly cacheClearing = signal(false);
 
   readonly fuelTypes = computed<{ value: FuelType; label: string }[]>(() => {
     this.i18n.locale();
@@ -145,6 +150,45 @@ export class GaragePageComponent {
         },
       });
     });
+    void this.refreshCacheStats();
+  }
+
+  async refreshCacheStats(): Promise<void> {
+    this.cacheStats.set(await this.offlineStore.getCacheStats());
+  }
+
+  cacheUsage(): string {
+    const stats = this.cacheStats();
+    if (!stats) return '—';
+    const formatter = new Intl.NumberFormat(localeTag(this.i18n.locale()), {
+      maximumFractionDigits: 1,
+    });
+    return this.i18n.t('garage.offlineCacheUsage', {
+      used: formatter.format(stats.bytes / (1024 * 1024)),
+      max: formatter.format(stats.maxBytes / (1024 * 1024)),
+    });
+  }
+
+  cacheEntries(): string {
+    return this.i18n.plural('garage.offlineCacheEntries', this.cacheStats()?.entries ?? 0);
+  }
+
+  cachePercent(): number {
+    const stats = this.cacheStats();
+    if (!stats || stats.maxBytes <= 0) return 0;
+    return Math.min(100, Math.round((stats.bytes / stats.maxBytes) * 100));
+  }
+
+  async clearOfflineCache(): Promise<void> {
+    if (this.cacheClearing()) return;
+    this.cacheClearing.set(true);
+    try {
+      await this.offlineStore.clearResponses();
+      await this.refreshCacheStats();
+      this.toast.info(this.i18n.t('garage.cacheCleared'));
+    } finally {
+      this.cacheClearing.set(false);
+    }
   }
 
   openAdd(): void {

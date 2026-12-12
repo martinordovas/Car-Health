@@ -115,6 +115,7 @@ public class GlobalExceptionHandler {
             case NOT_FOUND -> "No encontrado";
             case CONFLICT -> "Conflicto";
             case TOO_MANY_REQUESTS -> "Demasiadas solicitudes";
+            case PAYLOAD_TOO_LARGE -> "Respuesta demasiado grande";
             default -> "Error";
         };
     }

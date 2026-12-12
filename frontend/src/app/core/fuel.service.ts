@@ -1,9 +1,9 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, defer, from, map, throwError } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { dateShort, generateId, isNetworkError } from './format';
-import type { FuelLog, FuelLogInput } from './models';
+import type { FuelLog, FuelLogInput, FuelLogPage } from './models';
 import { ConnectivityService } from './connectivity.service';
 import { I18nService } from './i18n.service';
 import { OfflineQueueService } from './offline-queue.service';
@@ -18,8 +18,12 @@ export class FuelService {
   private readonly store = inject(VehicleStore);
   private readonly base = `${environment.apiUrl}/vehicles`;
 
-  list(vehicleId: number): Observable<FuelLog[]> {
-    return this.http.get<FuelLog[]>(`${this.base}/${vehicleId}/fuel-logs`);
+  list(vehicleId: number, cursor: string | null = null, limit = 50): Observable<FuelLogPage> {
+    let params = new HttpParams().set('limit', limit);
+    if (cursor) {
+      params = params.set('cursor', cursor);
+    }
+    return this.http.get<FuelLogPage>(`${this.base}/${vehicleId}/fuel-logs`, { params });
   }
 
   create(vehicleId: number, input: FuelLogInput): Observable<FuelLog> {
