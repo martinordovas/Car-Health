@@ -675,6 +675,8 @@ curl -fsS https://carhealth.tudominio.com/api/v1/health
 
 Caddy enruta `/api/*`, `/swagger-ui*` y `/v3/api-docs*` al backend, y el resto al frontend. En el primer arranque, Flyway crea el esquema en PostgreSQL.
 
+El endpoint `/actuator/health` comprueba la API y la base de datos, pero no el SMTP: si el correo falla, el registro puede fallar, pero el servicio sigue considerándose sano.
+
 ### 2.1 Despliegue con Cloudflare Tunnel (sin abrir 80/443)
 
 Cloudflare Tunnel permite publicar la app sin abrir puertos en el servidor:

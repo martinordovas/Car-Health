@@ -97,6 +97,11 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    mail:
+      # El correo no debe tumbar el healthcheck de la API: si SMTP falla,
+      # el registro puede fallar, pero el servicio sigue operativo.
+      enabled: false
 
 logging:
   level:
