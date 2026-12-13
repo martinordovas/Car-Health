@@ -638,7 +638,7 @@ MAIL_SMTP_AUTH=true
 MAIL_SMTP_STARTTLS=true
 MAIL_SMTP_SSL=false
 MAIL_FROM=no-reply@tudominio.com
-MAIL_FROM_NAME=Car Health
+MAIL_FROM_NAME="Car Health"
 ```
 
 En producción `MAIL_ENABLED=true` es obligatorio: si el correo está desactivado, el backend no arranca para no escribir códigos de verificación en los logs. Para un entorno local por HTTP puedes usar `SPRING_PROFILES_ACTIVE=dev`, `COOKIE_SECURE=false` y `MAIL_ENABLED=false`; en ese perfil el código de 6 dígitos sí aparece en el log. Para revisar el correo HTML sin enviarlo a Internet, usa [Mailpit](#correo-de-verificación-en-local-con-mailpit).
@@ -674,6 +674,83 @@ curl -fsS https://carhealth.tudominio.com/api/v1/health
 ```
 
 Caddy enruta `/api/*`, `/swagger-ui*` y `/v3/api-docs*` al backend, y el resto al frontend. En el primer arranque, Flyway crea el esquema en PostgreSQL.
+
+### 2.1 Despliegue con Cloudflare Tunnel (sin abrir 80/443)
+
+Cloudflare Tunnel permite publicar la app sin abrir puertos en el servidor:
+`cloudflared` hace una conexión saliente a Cloudflare y esta enruta el tráfico
+hasta Caddy por la red interna de Docker.
+
+```text
+Navegador → Cloudflare (HTTPS) → túnel → cloudflared → caddy:80 → frontend/backend
+```
+
+Requisitos:
+
+- Docker Compose 2.24 o superior.
+- Una cuenta de Cloudflare y, para un túnel permanente, un dominio añadido a Cloudflare.
+- El token del túnel: **Zero Trust → Networks → Tunnels → Create a tunnel**.
+  Añade un Public Hostname que apunte a `http://caddy:80`.
+
+Prepara el entorno de preproducción:
+
+```bash
+cp .env.preprod .env
+chmod 600 .env
+# Rellena CLOUDFLARE_TUNNEL_TOKEN, SMTP y CORS_ORIGINS.
+```
+
+El `.env` de túnel usa:
+
+```dotenv
+SITE_ADDRESS=:80
+CLOUDFLARE_TUNNEL_TOKEN=<token>
+CORS_ORIGINS=https://pre.tudominio.com
+COMPOSE_PROJECT_NAME=carhealth-preprod
+```
+
+Arranca la stack con el override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.preprod.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.preprod.yml ps
+docker compose -f docker-compose.yml -f docker-compose.preprod.yml logs -f cloudflared
+```
+
+En los logs de `cloudflared` debe aparecer `Registered tunnel connection`.
+Después comprueba:
+
+```bash
+curl -fsS https://pre.tudominio.com/api/v1/health
+```
+
+No abras 80/443 en el firewall. Solo necesitas SSH y salida a Internet para
+`cloudflared`.
+
+#### Túnel temporal sin dominio
+
+Para una prueba rápida puedes usar un Quick Tunnel. Arranca primero los servicios
+internos y luego lanza el túnel:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.preprod.yml up -d postgres backend frontend caddy
+docker compose -f docker-compose.yml -f docker-compose.preprod.yml run --rm --no-deps cloudflared tunnel --url http://caddy:80
+```
+
+La URL `https://algo-random.trycloudflare.com` cambia al reiniciar y no tiene
+Cloudflare Access. Úsala solo para validar el despliegue.
+
+#### Notas de seguridad
+
+- `Caddyfile.preprod` lee `CF-Connecting-IP` para que el rate limit de login
+  siga viendo la IP real del cliente. No fijes el Host Header a `localhost` en
+  el Public Hostname: `AuthRequestGuard` compara `Origin` con `Host`.
+- `Caddyfile.preprod` es una variante de `Caddyfile`; si cambias rutas,
+  cabeceras o proxies, mantén ambos archivos sincronizados.
+- Protege preproducción con Cloudflare Access o una allowlist de IPs.
+- `CLOUDFLARE_TUNNEL_TOKEN` y `.env` son secretos: no se suben a Git.
+- Si compartes host con producción, mantén `COMPOSE_PROJECT_NAME` distinto para
+  no compartir contenedores ni volúmenes.
 
 ### 3. Actualizar una instancia
 
@@ -767,7 +844,9 @@ DB_PASSWORD=carhealth \
 │   └── mailpit.sh           # Arranca Mailpit local sin Docker
 ├── secrets/                 # Clave de cifrado local (ignorada por Git)
 ├── docker-compose.yml
+├── docker-compose.preprod.yml
 ├── Caddyfile
+├── Caddyfile.preprod
 ├── .env.example
 └── AGENTS.md                # Especificación funcional original
 ```
